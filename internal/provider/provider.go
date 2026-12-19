@@ -105,7 +105,9 @@ func (p *dhbwCloudProvider) Configure(ctx context.Context, req provider.Configur
 
 func (p *dhbwCloudProvider) Resources(context.Context) []func() resource.Resource { return nil }
 
-func (p *dhbwCloudProvider) DataSources(context.Context) []func() datasource.DataSource { return nil }
+func (p *dhbwCloudProvider) DataSources(context.Context) []func() datasource.DataSource {
+	return []func() datasource.DataSource{NewProjectDataSource, NewProjectsDataSource}
+}
 
 func (p *dhbwCloudProvider) EphemeralResources(context.Context) []func() ephemeral.EphemeralResource {
 	return []func() ephemeral.EphemeralResource{NewOpenStackCredentialsEphemeral}
