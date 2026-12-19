@@ -35,6 +35,14 @@ terraform {
 provider "dhbwcloud" {}
 ```
 
+## OpenStack-Zugangsdaten (ephemeral)
+
+`dhbwcloud_openstack_credentials` erzeugt zu Beginn eines Laufs eine kurzlebige Application Credential für ein Projekt und löscht sie am Ende; sie landet weder in State noch in Plan. Die Werte sind für den `provider "openstack"`-Block gedacht (siehe `examples/ephemeral-resources/`). Dafür muss die Administration der DHBW-Cloud-Instanz OpenStack-Zugangsdaten eingeschaltet haben (os-mgt mit `OPENSTACK_TWINS_ENABLED`); sonst bricht das Öffnen mit einer verständlichen Meldung ab.
+
+Projekte (`dhbwcloud_project`) und die Infrastruktur darin gehören in getrennte Stacks: Die Zugangsdaten gibt es erst, wenn das Projekt genehmigt und in OpenStack eingerichtet ist, und der openstack-Provider braucht sie schon beim Planen.
+
+Scheitert ein Lauf (etwa ein fehlgeschlagenes `tofu apply`), ruft OpenTofu das Löschen am Ende nicht auf. Die Zugangsdaten bleiben dann bis zu ihrem Ablauf (`ttl_hours`, Standard 2 Stunden) gültig. Beim nächsten Lauf löscht der Provider abgelaufene eigene Zugangsdaten, deren Name mit dem konfigurierten `name` und dem Suffix ` #` des Servers beginnt; noch gültige bleiben unberührt, damit parallele Läufe sich nicht stören. Eine kurze `ttl_hours` hält das Fenster klein.
+
 ## Entwicklung
 
 ```sh

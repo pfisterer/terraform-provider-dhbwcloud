@@ -1,4 +1,4 @@
-# A project is found by name (among the projects the API token sees) or by id; exactly one of the two. keystone_project_id is empty until the project is set up in OpenStack.
+# Sucht ein Projekt über den Namen (unter den Projekten, die das API-Token sieht) oder über die ID; genau eins von beiden. keystone_project_id ist leer, bis das Projekt in OpenStack eingerichtet ist.
 data "dhbwcloud_project" "lab" {
   name = "Praktikum Cloud Computing"
 }

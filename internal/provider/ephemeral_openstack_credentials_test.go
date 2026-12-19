@@ -30,6 +30,9 @@ type fakeOSMgt struct {
 	configBody   string
 	yaml         string
 	deleteStatus int
+	// listBody and listStatus answer GET /v1/openstack-credentials (the caller's credentials); empty list and 200 by default.
+	listBody   string
+	listStatus int
 }
 
 func newFakeOSMgt(t *testing.T) *fakeOSMgt {
@@ -37,12 +40,14 @@ func newFakeOSMgt(t *testing.T) *fakeOSMgt {
 		configBody:   `{"openstackCredentials":{"maxTtlHours":24,"authUrl":"https://keystone.example/v3","region":"RegionOne"}}`,
 		deleteStatus: http.StatusNoContent,
 		yaml:         cloudsYAML,
+		listBody:     `[]`,
+		listStatus:   http.StatusOK,
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.reqs = append(f.reqs, recorded{r.Method, r.URL.Path, string(b)})
-		cfg, del, y := f.configBody, f.deleteStatus, f.yaml
+		cfg, del, y, lb, ls := f.configBody, f.deleteStatus, f.yaml, f.listBody, f.listStatus
 		f.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer os_mgt_test" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -52,6 +57,9 @@ func newFakeOSMgt(t *testing.T) *fakeOSMgt {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/v1/config":
 			_, _ = w.Write([]byte(cfg))
+		case r.Method == "GET" && r.URL.Path == "/v1/openstack-credentials":
+			w.WriteHeader(ls)
+			_, _ = w.Write([]byte(lb))
 		case r.Method == "POST" && r.URL.Path == "/v1/openstack-credentials":
 			w.WriteHeader(http.StatusCreated)
 			out, _ := json.Marshal(map[string]any{
@@ -466,5 +474,63 @@ func TestEphemeralCloseWithoutPrivateDataIsWarning(t *testing.T) {
 	ds := h.close(nil)
 	if hasError(ds) {
 		t.Errorf("diagnostics: %v", ds)
+	}
+}
+
+func TestEphemeralOpenDeletesOnlyExpiredLeftoversOfEarlierRuns(t *testing.T) {
+	// OpenTofu does not call Close after a failed apply; the next Open removes what such runs left behind, once it has expired.
+	f := newFakeOSMgt(t)
+	f.listBody = `[
+		{"id":"cred-1","name":"opentofu #new","expires_at":"2000-01-01T00:00:00Z"},
+		{"id":"old-1","name":"opentofu #a1b2","expires_at":"2020-01-01T00:00:00Z"},
+		{"id":"live-1","name":"opentofu #c3d4","expires_at":"2999-01-01T00:00:00Z"},
+		{"id":"other-1","name":"laptop #e5f6","expires_at":"2020-01-01T00:00:00Z"},
+		{"id":"plain-1","name":"opentofu","expires_at":"2020-01-01T00:00:00Z"},
+		{"id":"never-1","name":"opentofu #g7h8"}
+	]`
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	if hasError(r.Diagnostics) || warnText(r.Diagnostics) != "" {
+		t.Fatalf("diagnostics: %s", diagText(r.Diagnostics))
+	}
+	if f.count("DELETE", "/v1/openstack-credentials/old-1") != 1 {
+		t.Errorf("the expired leftover was not deleted: %+v", f.reqs)
+	}
+	for _, id := range []string{"cred-1", "live-1", "other-1", "plain-1", "never-1"} {
+		if f.count("DELETE", "/v1/openstack-credentials/"+id) != 0 {
+			t.Errorf("%s must stay", id)
+		}
+	}
+}
+
+func TestEphemeralOpenUsesTheConfiguredNameForCleanup(t *testing.T) {
+	f := newFakeOSMgt(t)
+	f.listBody = `[{"id":"old-1","name":"opentofu #a1b2","expires_at":"2020-01-01T00:00:00Z"},{"id":"old-2","name":"ci #a1b2","expires_at":"2020-01-01T00:00:00Z"}]`
+	h := newHarness(t, f.URL, "os_mgt_test")
+	name := "ci"
+	if r := h.open(h.config("n", nil, &name)); hasError(r.Diagnostics) {
+		t.Fatal(diagText(r.Diagnostics))
+	}
+	if f.count("DELETE", "/v1/openstack-credentials/old-2") != 1 || f.count("DELETE", "/v1/openstack-credentials/old-1") != 0 {
+		t.Errorf("requests: %+v", f.reqs)
+	}
+}
+
+func TestEphemeralCleanupProblemsAreOnlyWarnings(t *testing.T) {
+	f := newFakeOSMgt(t)
+	f.listStatus, f.listBody = http.StatusServiceUnavailable, `{"error":"OpenStack ist gerade nicht erreichbar.","code":"unavailable"}`
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	if hasError(r.Diagnostics) || !strings.Contains(warnText(r.Diagnostics), "nicht aufgeräumt") || str(t, h.result(r)["application_credential_id"]) != "cred-1" {
+		t.Fatalf("a failing list must only warn: %s", diagText(r.Diagnostics))
+	}
+
+	f2 := newFakeOSMgt(t)
+	f2.listBody = `[{"id":"old-1","name":"opentofu #a1b2","expires_at":"2020-01-01T00:00:00Z"}]`
+	f2.deleteStatus = http.StatusInternalServerError
+	h2 := newHarness(t, f2.URL, "os_mgt_test")
+	r2 := h2.open(h2.config("n", nil, nil))
+	if hasError(r2.Diagnostics) || !strings.Contains(warnText(r2.Diagnostics), "old-1") {
+		t.Fatalf("a failing delete must only warn and name the id: %s", diagText(r2.Diagnostics))
 	}
 }

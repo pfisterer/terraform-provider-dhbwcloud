@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -53,11 +55,11 @@ func (e *openStackCredentialsEphemeral) Metadata(_ context.Context, req ephemera
 
 func (e *openStackCredentialsEphemeral) Schema(_ context.Context, _ ephemeral.SchemaRequest, resp *ephemeral.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht und landen weder in State noch in Plan. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.",
+		Description: "Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht (nach einem gescheiterten Lauf erst beim nächsten Lauf, siehe ttl_hours) und landen weder in State noch in Plan. Die DHBW-Cloud-Instanz muss OpenStack-Zugangsdaten anbieten; das schaltet ihre Administration ein. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{Required: true, Description: "ID des Projekts (Knoten-ID im Self-Service), z. B. dhbwcloud_project.x.id."},
-			"ttl_hours":  schema.Int64Attribute{Optional: true, Description: fmt.Sprintf("Laufzeit in Stunden, 1 bis 24. Standard %d. Das Löschen am Ende des Laufs ist der Normalfall; die Laufzeit ist die Absicherung, falls es scheitert.", defaultCredentialTTLHours), Validators: []validator.Int64{int64validator.Between(1, 24)}},
-			"name":       schema.StringAttribute{Optional: true, Description: fmt.Sprintf("Name der Zugangsdaten. Standard %q. Der Server hängt ein eigenes Suffix an.", defaultCredentialName)},
+			"ttl_hours":  schema.Int64Attribute{Optional: true, Description: fmt.Sprintf("Laufzeit in Stunden, 1 bis 24. Standard %d. Das Löschen am Ende des Laufs ist der Normalfall; die Laufzeit ist die Absicherung, falls es scheitert. Scheitert der Lauf (etwa ein fehlgeschlagenes Apply), ruft OpenTofu das Löschen nicht auf: Die Zugangsdaten bleiben dann bis zum Ablauf gültig und werden beim nächsten Lauf mit demselben name gelöscht, sobald sie abgelaufen sind. Eine kurze Laufzeit hält dieses Fenster klein.", defaultCredentialTTLHours), Validators: []validator.Int64{int64validator.Between(1, 24)}},
+			"name":       schema.StringAttribute{Optional: true, Description: fmt.Sprintf("Name der Zugangsdaten. Standard %q. Der Server hängt ein eigenes Suffix \" #...\" an. Beim Öffnen löscht die Ressource abgelaufene eigene Zugangsdaten, deren Name so beginnt (Reste gescheiterter Läufe); noch gültige bleiben unberührt.", defaultCredentialName)},
 
 			"auth_url":                      schema.StringAttribute{Computed: true, Description: "Keystone-URL für die Anmeldung."},
 			"region":                        schema.StringAttribute{Computed: true, Description: "OpenStack-Region."},
@@ -186,6 +188,39 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 		fail(d.Errors()[0])
 		return
 	}
+	resp.Diagnostics.Append(e.pruneExpired(ctx, name, id, time.Now())...)
+}
+
+// pruneExpired deletes the caller's credentials that this resource created in earlier runs and that have expired. OpenTofu does not call Close after a failed apply, so such a run leaves its credential behind: valid until it expires, and listed in Keystone and the portal after that. Only credentials whose name is name plus the server's suffix " #..." and whose expiry lies in the past go, so the credential of a run in parallel is never touched; keep (the one just created) is skipped anyway. Nothing here fails the run: every problem is a warning.
+func (e *openStackCredentialsEphemeral) pruneExpired(ctx context.Context, name, keep string, now time.Time) diag.Diagnostics {
+	var diags diag.Diagnostics
+	r, err := e.clients.OSMgt.ListOpenStackCredentialsWithResponse(ctx)
+	if err == nil && r.JSON200 == nil {
+		dg := APIError("os-mgt", r.StatusCode(), r.Body)
+		err = fmt.Errorf("%s: %s", dg.Summary(), dg.Detail())
+	}
+	if err != nil {
+		diags.AddWarning("Abgelaufene OpenStack-Zugangsdaten nicht aufgeräumt", fmt.Sprintf("Die Liste der eigenen Zugangsdaten ließ sich nicht lesen, deshalb wurden abgelaufene Zugangsdaten früherer Läufe nicht gelöscht: %s", err))
+		return diags
+	}
+	var failed []string
+	for _, c := range *r.JSON200 {
+		id := deref(c.Id)
+		if id == "" || id == keep || !strings.HasPrefix(deref(c.Name), name+" #") || c.ExpiresAt == nil {
+			continue
+		}
+		exp, err := time.Parse(time.RFC3339, *c.ExpiresAt)
+		if err != nil || !exp.Before(now) {
+			continue
+		}
+		if err := e.delete(ctx, id); err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%s)", id, err))
+		}
+	}
+	if len(failed) > 0 {
+		diags.AddWarning("Abgelaufene OpenStack-Zugangsdaten nicht gelöscht", "Abgelaufene Zugangsdaten früherer Läufe ließen sich nicht löschen; der nächste Lauf versucht es erneut: "+strings.Join(failed, "; "))
+	}
+	return diags
 }
 
 // Close deletes the credential Open created. It never fails the run: the credential expires on its own, so a failed deletion is only a warning.
