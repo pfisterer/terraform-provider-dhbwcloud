@@ -2,6 +2,16 @@
 
 All notable changes to this provider are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-19
+
+### Added
+
+- README and registry documentation introduce the DHBW Cloud for readers from outside, with links to https://dhbw.cloud and https://www.dhbw.de.
+
+### Fixed
+
+- GitHub release notes are taken from this changelog again (the goreleaser changelog was disabled, which dropped them).
+
 ## [0.1.2] - 2026-12-19
 
 ### Added
