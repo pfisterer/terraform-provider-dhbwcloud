@@ -55,7 +55,7 @@ func fakeNodes(t *testing.T, items []node, byID map[string]node) *httptest.Serve
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"Budget oder Projekt nicht gefunden.","code":"not_found"}`))
+			_, _ = w.Write([]byte(`{"error":"Budget or project not found.","code":"not_found"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -257,10 +257,10 @@ func TestProjectByID(t *testing.T) {
 	if ds != nil || str(t, m["name"]) != "alpha" || str(t, m["keystone_project_id"]) != "ks-1" {
 		t.Fatalf("%v %q", m, diagText(ds))
 	}
-	if _, ds := h.read("dhbwcloud_project", map[string]string{"id": "zzz"}); ds == nil || !strings.Contains(diagText(ds), "Nicht gefunden") {
+	if _, ds := h.read("dhbwcloud_project", map[string]string{"id": "zzz"}); ds == nil || !strings.Contains(diagText(ds), "Not found") {
 		t.Errorf("unknown id: %q", diagText(ds))
 	}
-	if _, ds := h.read("dhbwcloud_project", map[string]string{"id": "b1"}); ds == nil || !strings.Contains(diagText(ds), "kein Projekt") && !strings.Contains(diagText(ds), "Kein Projekt") {
+	if _, ds := h.read("dhbwcloud_project", map[string]string{"id": "b1"}); ds == nil || !strings.Contains(diagText(ds), "not a project") && !strings.Contains(diagText(ds), "Not a project") {
 		t.Errorf("budget id: %q", diagText(ds))
 	}
 }
@@ -288,7 +288,7 @@ func TestProjectUnauthorized(t *testing.T) {
 	srv := fakeNodes(t, nil, nil)
 	h := newDSHarness(t, srv.URL, "wrong")
 	_, ds := h.read("dhbwcloud_project", map[string]string{"name": "x"})
-	if ds == nil || !strings.Contains(diagText(ds), "Token ungültig") {
+	if ds == nil || !strings.Contains(diagText(ds), "Token invalid") {
 		t.Fatalf("got %q", diagText(ds))
 	}
 }

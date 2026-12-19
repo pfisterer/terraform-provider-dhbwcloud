@@ -38,7 +38,7 @@ type fakeProjects struct {
 }
 
 func newFakeProjects(t *testing.T) *fakeProjects {
-	f := &fakeProjects{nodes: map[string]node{"b1": {"id": "b1", "name": "Budget Informatik", "kind": "budget"}}, bodies: map[string]node{}, createStatus: "approved", releaseStatus: 200}
+	f := &fakeProjects{nodes: map[string]node{"b1": {"id": "b1", "name": "Budget Computer Science", "kind": "budget"}}, bodies: map[string]node{}, createStatus: "approved", releaseStatus: 200}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -85,7 +85,7 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/nodes/"):
 		n, ok := f.nodes[id]
 		if !ok {
-			reply(404, node{"error": "Budget oder Projekt nicht gefunden.", "code": "not_found"})
+			reply(404, node{"error": "Budget or project not found.", "code": "not_found"})
 			return
 		}
 		if id == "p1" && f.failGets {
@@ -151,11 +151,11 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 		reply(200, node{"id": "a1", "kind": "allocation", "status": "ended"})
 	case key == "POST /v1/nodes/p1/release":
 		if f.deleteOff && body["delete"] == true {
-			reply(409, node{"error": "Projekte lassen sich hier nicht endgültig löschen.", "code": "conflict"})
+			reply(409, node{"error": "Projects cannot be deleted permanently here.", "code": "conflict"})
 			return
 		}
 		if f.releaseStatus != 200 {
-			reply(f.releaseStatus, node{"error": "Im Status \"pending\" lässt sich das Projekt nicht löschen.", "code": "conflict"})
+			reply(f.releaseStatus, node{"error": "In status \"pending\" the project cannot be deleted.", "code": "conflict"})
 			return
 		}
 		f.nodes["p1"]["status"] = "released"
@@ -332,7 +332,7 @@ func warnText(ds []*tfprotov6.Diagnostic) string {
 }
 
 func baseCfg(extra map[string]any) map[string]any {
-	c := map[string]any{"name": "Lab", "parent_id": "b1", "limits": map[string]any{"cores": 8, "ram": 16}, "reason": "Praktikum"}
+	c := map[string]any{"name": "Lab", "parent_id": "b1", "limits": map[string]any{"cores": 8, "ram": 16}, "reason": "Lab course"}
 	for k, v := range extra {
 		c[k] = v
 	}
@@ -359,7 +359,7 @@ func TestProjectCreateWaitsUntilApprovedAndSetsKeystoneID(t *testing.T) {
 		t.Error("wait_for_active should default to true")
 	}
 	body := f.bodies["POST /v1/nodes"]
-	if body["kind"] != "project" || body["name"] != "Lab" || body["parent_id"] != "b1" || body["reason"] != "Praktikum" {
+	if body["kind"] != "project" || body["name"] != "Lab" || body["parent_id"] != "b1" || body["reason"] != "Lab course" {
 		t.Errorf("create body = %v", body)
 	}
 	if lim, _ := body["limit"].(map[string]any); lim["cores"] != float64(8) || lim["ram"] != float64(16) {
@@ -379,7 +379,7 @@ func TestProjectCreateStaysPendingAfterTimeoutWarnsKeepsStateAndFilesNoSecondReq
 	if hasError(ds) {
 		t.Fatalf("a pending project is a warning, not an error: %q", diagText(ds))
 	}
-	if w := warnText(ds); !strings.Contains(w, "Projekt wartet auf Genehmigung durch die Verwaltenden des Budgets Budget Informatik") {
+	if w := warnText(ds); !strings.Contains(w, "Project is waiting for approval by the administrators of budget Budget Computer Science") {
 		t.Fatalf("want a warning naming the budget, got %q", w)
 	}
 	if st.IsNull() {
@@ -460,7 +460,7 @@ func TestProjectCreateRejectedWhileWaitingFailsWithoutState(t *testing.T) {
 	f.createStatus, f.rejectOnGet = "pending", true
 	h := newResHarness(t, f.URL)
 	st, ds := h.apply(h.null(), baseCfg(nil))
-	if !hasError(ds) || !strings.Contains(diagText(ds), "abgelehnt") {
+	if !hasError(ds) || !strings.Contains(diagText(ds), "rejected") {
 		t.Fatalf("got %q", diagText(ds))
 	}
 	if !st.IsNull() {
@@ -500,7 +500,7 @@ func TestProjectUpdateLimitsUsesRequestChangeAndWarnsWhenPending(t *testing.T) {
 	if hasError(ds) {
 		t.Fatalf("a pending change must not be an error: %s", diagText(ds))
 	}
-	if w := warnText(ds); !strings.Contains(w, "Budget Informatik") {
+	if w := warnText(ds); !strings.Contains(w, "Budget Computer Science") {
 		t.Errorf("want a warning naming the budget, got %q", w)
 	}
 	calls := f.callList()
@@ -1010,7 +1010,7 @@ func TestProjectDestroyWhereDeletionIsOffFallsBackToReleaseWithWarning(t *testin
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(nil))
 	ds := h.destroy(st)
-	if hasError(ds) || !strings.Contains(warnText(ds), "nur freigegeben") {
+	if hasError(ds) || !strings.Contains(warnText(ds), "only released") {
 		t.Fatalf("want a warning that the project was only released, got %s", diagText(ds))
 	}
 	if n := strings.Count(f.callList(), "POST /v1/nodes/p1/release"); n != 2 || f.bodies["POST /v1/nodes/p1/release"]["delete"] == true || f.nodes["p1"]["status"] != "released" {
@@ -1023,7 +1023,7 @@ func TestProjectDestroyConflictOfAnotherKindStaysAnError(t *testing.T) {
 	f.releaseStatus = 409
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(nil))
-	if ds := h.destroy(st); !hasError(ds) || !strings.Contains(diagText(ds), "Konflikt") {
+	if ds := h.destroy(st); !hasError(ds) || !strings.Contains(diagText(ds), "Conflict") {
 		t.Fatalf("want the conflict of the plain release as an error, got %s", diagText(ds))
 	}
 }

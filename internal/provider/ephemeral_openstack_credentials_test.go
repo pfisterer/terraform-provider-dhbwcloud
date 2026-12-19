@@ -70,7 +70,7 @@ func newFakeOSMgt(t *testing.T) *fakeOSMgt {
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/openstack-credentials/"):
 			w.WriteHeader(del)
 			if del >= 400 {
-				_, _ = w.Write([]byte(`{"error":"Die Zugangsdaten wurden nicht gefunden.","code":"not_found"}`))
+				_, _ = w.Write([]byte(`{"error":"The credentials were not found.","code":"not_found"}`))
 			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -384,7 +384,7 @@ func TestEphemeralFeatureNotEnabled(t *testing.T) {
 	f.configBody = `{}`
 	h := newHarness(t, f.URL, "os_mgt_test")
 	r := h.open(h.config("n", nil, nil))
-	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Detail+r.Diagnostics[0].Summary, "nicht aktiviert") {
+	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Detail+r.Diagnostics[0].Summary, "not enabled") {
 		t.Errorf("diagnostics: %v", r.Diagnostics)
 	}
 	if f.count("POST", "/v1/openstack-credentials") != 0 {
@@ -405,7 +405,7 @@ func TestEphemeralCreateErrorsAreMapped(t *testing.T) {
 	f := newFakeOSMgt(t)
 	h := newHarness(t, f.URL, "wrong")
 	r := h.open(h.config("n", nil, nil))
-	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Summary, "Token ungültig") {
+	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Summary, "Token invalid") {
 		t.Errorf("diagnostics: %v", r.Diagnostics)
 	}
 }
@@ -519,10 +519,10 @@ func TestEphemeralOpenUsesTheConfiguredNameForCleanup(t *testing.T) {
 
 func TestEphemeralCleanupProblemsAreOnlyWarnings(t *testing.T) {
 	f := newFakeOSMgt(t)
-	f.listStatus, f.listBody = http.StatusServiceUnavailable, `{"error":"OpenStack ist gerade nicht erreichbar.","code":"unavailable"}`
+	f.listStatus, f.listBody = http.StatusServiceUnavailable, `{"error":"OpenStack is currently unavailable.","code":"unavailable"}`
 	h := newHarness(t, f.URL, "os_mgt_test")
 	r := h.open(h.config("n", nil, nil))
-	if hasError(r.Diagnostics) || !strings.Contains(warnText(r.Diagnostics), "nicht aufgeräumt") || str(t, h.result(r)["application_credential_id"]) != "cred-1" {
+	if hasError(r.Diagnostics) || !strings.Contains(warnText(r.Diagnostics), "not cleaned up") || str(t, h.result(r)["application_credential_id"]) != "cred-1" {
 		t.Fatalf("a failing list must only warn: %s", diagText(r.Diagnostics))
 	}
 

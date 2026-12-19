@@ -9,13 +9,13 @@ description: |-
 
 {{.Description}}
 
-Mindestversionen: OpenTofu 1.11 bzw. Terraform 1.10 (der Provider nutzt ephemeral resources, Protokoll 6).
+Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6).
 
-Jeder Wert wird in dieser Reihenfolge gesucht: Attribut im `provider`-Block, Umgebungsvariable, Zugangsdatei `~/.config/dhbw-cloud/credentials.json` (oder die Datei aus `DHBW_CLOUD_CREDENTIALS_FILE`). Fehlt eine Datei, ist das kein Fehler; ein fehlendes Token stört erst, wenn eine Ressource des jeweiligen Dienstes benutzt wird.
+Each value is looked up in this order: attribute in the `provider` block, environment variable, credentials file `~/.config/dhbw-cloud/credentials.json` (or the file named by `DHBW_CLOUD_CREDENTIALS_FILE`). A missing file is not an error; a missing token only matters once a resource of the respective service is used.
 
-Projekte (`dhbwcloud_project`) und die Infrastruktur darin gehören in getrennte Stacks, weil die OpenStack-Zugangsdaten erst existieren, wenn das Projekt genehmigt und eingerichtet ist; ein vollständiges Beispiel mit beiden Stacks liegt unter `examples/full/` im Repository.
+Projects (`dhbwcloud_project`) and the infrastructure in them belong in separate stacks, because the OpenStack credentials only exist once the project has been approved and set up; a complete example with both stacks is in `examples/full/` in the repository.
 
-## Beispiel
+## Example
 
 {{ tffile "examples/provider/provider.tf" }}
 

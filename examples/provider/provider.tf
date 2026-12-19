@@ -6,5 +6,5 @@ terraform {
   }
 }
 
-# Alle Werte sind optional und kommen sonst aus Umgebungsvariablen oder ~/.config/dhbw-cloud/credentials.json.
+# All values are optional and otherwise come from environment variables or ~/.config/dhbw-cloud/credentials.json.
 provider "dhbwcloud" {}

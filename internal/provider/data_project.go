@@ -51,17 +51,17 @@ func (d *projectDataSource) Metadata(_ context.Context, req datasource.MetadataR
 
 func (d *projectDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Ein Projekt aus dem Self-Service, gefunden über die ID oder den Namen unter den Projekten, die der API-Token sieht. Genau eines von id und name ist anzugeben.",
+		Description: "A project from the self-service, found by ID or by name among the projects the API token can see. Exactly one of id and name must be set.",
 		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{Optional: true, Computed: true, Description: "Knoten-ID des Projekts im Self-Service.",
+			"id": schema.StringAttribute{Optional: true, Computed: true, Description: "Node ID of the project in the self-service.",
 				Validators: []validator.String{stringvalidator.ExactlyOneOf(path.MatchRoot("name"))}},
-			"name":                schema.StringAttribute{Optional: true, Computed: true, Description: "Name des Projekts; muss unter den sichtbaren Projekten eindeutig sein."},
-			"status":              schema.StringAttribute{Computed: true, Description: "Status im Self-Service, z. B. pending, approved, change_pending, released."},
-			"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID des OpenStack-Projekts; leer, solange das Projekt noch nicht eingerichtet ist."},
-			"owner":               schema.StringAttribute{Computed: true, Description: "Eigentümer des Projekts."},
-			"budget_ids":          schema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "IDs der Budgets, die das Projekt finanzieren."},
-			"termination_date":    schema.StringAttribute{Computed: true, Description: "Enddatum des Projekts."},
-			"limits":              schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Zugeteilte Ressourcen (Ressource zu Menge), z. B. cores, ram (GB) und storage (GB); die Schlüssel sind die IDs der Ressourcen im Portal."},
+			"name":                schema.StringAttribute{Optional: true, Computed: true, Description: "Name of the project; must be unique among the visible projects."},
+			"status":              schema.StringAttribute{Computed: true, Description: "Status in the self-service, e.g. pending, approved, change_pending, released."},
+			"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID of the OpenStack project; empty until the project has been set up."},
+			"owner":               schema.StringAttribute{Computed: true, Description: "Owner of the project."},
+			"budget_ids":          schema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "IDs of the budgets that fund the project."},
+			"termination_date":    schema.StringAttribute{Computed: true, Description: "End date of the project."},
+			"limits":              schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Allocated resources (resource to amount), e.g. cores, ram (GB) and storage (GB); the keys are the resource IDs in the portal."},
 		},
 	}
 }
@@ -80,7 +80,7 @@ func dataSourceClients(data any, diags *diag.Diagnostics) (*Clients, bool) {
 	}
 	c, ok := data.(*Clients)
 	if !ok {
-		diags.AddError("Unerwartete Provider-Daten", fmt.Sprintf("Erwartet wurde *Clients, erhalten %T.", data))
+		diags.AddError("Unexpected provider data", fmt.Sprintf("Expected *Clients, got %T.", data))
 		return nil, false
 	}
 	return c, true
@@ -93,14 +93,14 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		return
 	}
 	if d.clients.OSMgt == nil {
-		resp.Diagnostics.AddError("os-mgt nicht konfiguriert", d.clients.OSMgtErr.Error())
+		resp.Diagnostics.AddError("os-mgt not configured", d.clients.OSMgtErr.Error())
 		return
 	}
 	var node osmgt.ModelNode
 	if !cfg.ID.IsNull() && !cfg.ID.IsUnknown() {
 		r, err := d.clients.OSMgt.GetNodeWithResponse(ctx, cfg.ID.ValueString())
 		if err != nil {
-			resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+			resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 			return
 		}
 		if r.JSON200 == nil {
@@ -109,7 +109,7 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		}
 		node = *r.JSON200
 		if node.Kind == nil || *node.Kind != osmgt.ModelNodeKindProject {
-			resp.Diagnostics.AddError("Kein Projekt", fmt.Sprintf("Der Knoten %q ist kein Projekt.", cfg.ID.ValueString()))
+			resp.Diagnostics.AddError("Not a project", fmt.Sprintf("The node %q is not a project.", cfg.ID.ValueString()))
 			return
 		}
 	} else {
@@ -129,12 +129,12 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		}
 		switch len(ids) {
 		case 0:
-			resp.Diagnostics.AddError("Projekt nicht gefunden", fmt.Sprintf("Unter den Projekten, die dieser API-Token sieht, gibt es keines mit dem Namen %q.", name))
+			resp.Diagnostics.AddError("Project not found", fmt.Sprintf("Among the projects this API token can see, there is none named %q.", name))
 			return
 		case 1:
 			node = match
 		default:
-			resp.Diagnostics.AddError("Projektname nicht eindeutig", fmt.Sprintf("Der Name %q passt auf mehrere Projekte (%s). Verwende stattdessen das Attribut id.", name, strings.Join(ids, ", ")))
+			resp.Diagnostics.AddError("Project name not unique", fmt.Sprintf("The name %q matches several projects (%s). Use the id attribute instead.", name, strings.Join(ids, ", ")))
 			return
 		}
 	}
@@ -188,7 +188,7 @@ func listMyProjects(ctx context.Context, c *osmgt.ClientWithResponses) ([]osmgt.
 		limit, off := pageSize, offset
 		r, err := c.ListMyNodesWithResponse(ctx, &osmgt.ListMyNodesParams{Limit: &limit, Offset: &off})
 		if err != nil {
-			return nil, diag.Diagnostics{diag.NewErrorDiagnostic("os-mgt nicht erreichbar", err.Error())}
+			return nil, diag.Diagnostics{diag.NewErrorDiagnostic("os-mgt not reachable", err.Error())}
 		}
 		if r.JSON200 == nil {
 			return nil, diag.Diagnostics{APIError("os-mgt", r.StatusCode(), r.Body)}

@@ -1,4 +1,4 @@
-# Stack 1: beantragt das Projekt beim Budget. Der Lauf wartet bis zu 10 Minuten auf die Genehmigung; danach gibt es die Knoten-ID, die der zweite Stack (../infra) braucht.
+# Stack 1: requests the project from the budget. The run waits up to 10 minutes for approval; afterwards the node ID that the second stack (../infra) needs is available.
 terraform {
   required_providers {
     dhbwcloud = {
@@ -11,15 +11,15 @@ provider "dhbwcloud" {}
 
 variable "budget_id" {
   type        = string
-  description = "ID des Budgets, bei dem das Projekt beantragt wird."
+  description = "ID of the budget the project is requested from."
 }
 
 resource "dhbwcloud_project" "lab" {
-  name      = "Praktikum Cloud Computing"
+  name      = "Cloud Computing Lab Course"
   parent_id = var.budget_id
-  reason    = "Praktikum im Wintersemester"
+  reason    = "Lab course in the winter semester"
 
-  # Schlüssel sind die IDs der Ressourcen im Portal: cores (Kerne), ram und storage (jeweils GB).
+  # The keys are the resource IDs in the portal: cores, ram and storage (GB each).
   limits = {
     cores   = 16
     ram     = 64
@@ -29,7 +29,7 @@ resource "dhbwcloud_project" "lab" {
   termination_date = "2027-03-31"
 }
 
-# Diesen Wert als project_id an den Stack infra weitergeben.
+# Pass this value on to the infra stack as project_id.
 output "project_id" {
   value = dhbwcloud_project.lab.id
 }

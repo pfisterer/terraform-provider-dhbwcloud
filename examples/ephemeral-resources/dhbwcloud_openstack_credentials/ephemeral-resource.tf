@@ -1,4 +1,4 @@
-# Ephemeral resources brauchen OpenTofu 1.11 oder Terraform 1.10. Projekte und die Infrastruktur darin gehören in getrennte Stacks: Die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist, deshalb kommt das Projekt aus dem Stack, der es angelegt hat (hier eine einfache Variable).
+# Ephemeral resources need OpenTofu 1.11 or Terraform 1.10. Projects and the infrastructure in them belong in separate stacks: the credentials only exist once the project is active, so the project comes from the stack that created it (here a plain variable).
 terraform {
   required_providers {
     dhbwcloud = {
@@ -13,7 +13,7 @@ terraform {
 
 variable "project_id" {
   type        = string
-  description = "Knoten-ID des Projekts im Self-Service."
+  description = "Node ID of the project in the self-service."
 }
 
 ephemeral "dhbwcloud_openstack_credentials" "p" {
@@ -21,7 +21,7 @@ ephemeral "dhbwcloud_openstack_credentials" "p" {
   ttl_hours  = 2
 }
 
-# Der openstack-Provider erkennt die Anmeldung mit Application Credential an application_credential_id und _secret.
+# The openstack provider recognises authentication with an application credential by application_credential_id and _secret.
 provider "openstack" {
   auth_url                      = ephemeral.dhbwcloud_openstack_credentials.p.auth_url
   region                        = ephemeral.dhbwcloud_openstack_credentials.p.region

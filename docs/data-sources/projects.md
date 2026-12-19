@@ -3,17 +3,17 @@
 page_title: "dhbwcloud_projects Data Source - dhbwcloud"
 subcategory: ""
 description: |-
-  Alle Projekte, die der API-Token im Self-Service sieht (nur Projekte, keine Budgets).
+  All projects the API token can see in the self-service (projects only, no budgets).
 ---
 
 # dhbwcloud_projects (Data Source)
 
-Alle Projekte, die der API-Token im Self-Service sieht (nur Projekte, keine Budgets).
+All projects the API token can see in the self-service (projects only, no budgets).
 
 ## Example Usage
 
 ```terraform
-# Alle Projekte, die das API-Token sieht, mit denselben Attributen wie dhbwcloud_project.
+# All projects the API token can see, with the same attributes as dhbwcloud_project.
 data "dhbwcloud_projects" "all" {}
 
 output "active_project_names" {
@@ -26,18 +26,18 @@ output "active_project_names" {
 
 ### Read-Only
 
-- `projects` (Attributes List) Die Projekte, jeweils mit denselben Attributen wie dhbwcloud_project. (see [below for nested schema](#nestedatt--projects))
+- `projects` (Attributes List) The projects, each with the same attributes as dhbwcloud_project. (see [below for nested schema](#nestedatt--projects))
 
 <a id="nestedatt--projects"></a>
 ### Nested Schema for `projects`
 
 Read-Only:
 
-- `budget_ids` (List of String) IDs der finanzierenden Budgets.
-- `id` (String) Knoten-ID des Projekts.
-- `keystone_project_id` (String) ID des OpenStack-Projekts; leer, solange das Projekt noch nicht eingerichtet ist.
-- `limits` (Map of Number) Zugeteilte Ressourcen (Ressource zu Menge).
-- `name` (String) Name des Projekts.
-- `owner` (String) Eigentümer des Projekts.
-- `status` (String) Status im Self-Service.
-- `termination_date` (String) Enddatum des Projekts.
+- `budget_ids` (List of String) IDs of the funding budgets.
+- `id` (String) Node ID of the project.
+- `keystone_project_id` (String) ID of the OpenStack project; empty until the project has been set up.
+- `limits` (Map of Number) Allocated resources (resource to amount).
+- `name` (String) Name of the project.
+- `owner` (String) Owner of the project.
+- `status` (String) Status in the self-service.
+- `termination_date` (String) End date of the project.

@@ -55,17 +55,17 @@ func (e *openStackCredentialsEphemeral) Metadata(_ context.Context, req ephemera
 
 func (e *openStackCredentialsEphemeral) Schema(_ context.Context, _ ephemeral.SchemaRequest, resp *ephemeral.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht (nach einem gescheiterten Lauf erst beim nächsten Lauf, siehe ttl_hours) und landen weder in State noch in Plan und erscheinen nicht in der Projekthistorie. Die DHBW-Cloud-Instanz muss OpenStack-Zugangsdaten anbieten; das schaltet ihre Administration ein. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.",
+		Description: "Short-lived OpenStack credentials (application credential) for a project. They are created at the start of the run and deleted at the end (after a failed run only during the next run, see ttl_hours), do not end up in state or plan, and do not appear in the project history. The DHBW Cloud instance must offer OpenStack credentials; its administration enables this. Usable for the provider configuration of the openstack provider. Projects and the infrastructure in them belong in separate stacks, because the credentials only exist once the project is active.",
 		Attributes: map[string]schema.Attribute{
-			"project_id": schema.StringAttribute{Required: true, Description: "ID des Projekts (Knoten-ID im Self-Service), z. B. dhbwcloud_project.x.id."},
-			"ttl_hours":  schema.Int64Attribute{Optional: true, Description: fmt.Sprintf("Laufzeit in Stunden, 1 bis 24. Standard %d. Das Löschen am Ende des Laufs ist der Normalfall; die Laufzeit ist die Absicherung, falls es scheitert. Scheitert der Lauf (etwa ein fehlgeschlagenes Apply), ruft OpenTofu das Löschen nicht auf: Die Zugangsdaten bleiben dann bis zum Ablauf gültig und werden beim nächsten Lauf mit demselben name gelöscht, sobald sie abgelaufen sind. Eine kurze Laufzeit hält dieses Fenster klein.", defaultCredentialTTLHours), Validators: []validator.Int64{int64validator.Between(1, 24)}},
-			"name":       schema.StringAttribute{Optional: true, Description: fmt.Sprintf("Name der Zugangsdaten. Standard %q. Der Server hängt ein eigenes Suffix \" #...\" an. Beim Öffnen löscht die Ressource abgelaufene eigene Zugangsdaten, deren Name so beginnt (Reste gescheiterter Läufe); noch gültige bleiben unberührt.", defaultCredentialName)},
+			"project_id": schema.StringAttribute{Required: true, Description: "ID of the project (node ID in the self-service), e.g. dhbwcloud_project.x.id."},
+			"ttl_hours":  schema.Int64Attribute{Optional: true, Description: fmt.Sprintf("Lifetime in hours, 1 to 24. Default %d. Deleting at the end of the run is the normal case; the lifetime is the safeguard in case that fails. If the run fails (for example a failed apply), OpenTofu does not call the delete: the credentials then stay valid until they expire and are deleted during the next run with the same name once they have expired. A short lifetime keeps this window small.", defaultCredentialTTLHours), Validators: []validator.Int64{int64validator.Between(1, 24)}},
+			"name":       schema.StringAttribute{Optional: true, Description: fmt.Sprintf("Name of the credentials. Default %q. The server appends a suffix of its own, \" #...\". When opened, the resource deletes expired credentials of its own whose name begins this way (leftovers of failed runs); credentials that are still valid are left untouched.", defaultCredentialName)},
 
-			"auth_url":                      schema.StringAttribute{Computed: true, Description: "Keystone-URL für die Anmeldung."},
-			"region":                        schema.StringAttribute{Computed: true, Description: "OpenStack-Region."},
-			"application_credential_id":     schema.StringAttribute{Computed: true, Description: "ID der Application Credential."},
-			"application_credential_secret": schema.StringAttribute{Computed: true, Sensitive: true, Description: "Geheimnis der Application Credential."},
-			"expires_at":                    schema.StringAttribute{Computed: true, Description: "Ablaufzeitpunkt (RFC 3339)."},
+			"auth_url":                      schema.StringAttribute{Computed: true, Description: "Keystone URL for authentication."},
+			"region":                        schema.StringAttribute{Computed: true, Description: "OpenStack region."},
+			"application_credential_id":     schema.StringAttribute{Computed: true, Description: "ID of the application credential."},
+			"application_credential_secret": schema.StringAttribute{Computed: true, Sensitive: true, Description: "Secret of the application credential."},
+			"expires_at":                    schema.StringAttribute{Computed: true, Description: "Expiry time (RFC 3339)."},
 		},
 	}
 }
@@ -76,7 +76,7 @@ func (e *openStackCredentialsEphemeral) Configure(_ context.Context, req ephemer
 	}
 	c, ok := req.ProviderData.(*Clients)
 	if !ok {
-		resp.Diagnostics.AddError("Unerwartete Provider-Daten", fmt.Sprintf("Erwartet wurde *Clients, erhalten %T.", req.ProviderData))
+		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("Expected *Clients, got %T.", req.ProviderData))
 		return
 	}
 	e.clients = c
@@ -89,7 +89,7 @@ func (c *Clients) openStackConfig(ctx context.Context) (*osmgt.WebserverOpenStac
 	if !c.osCfgDone {
 		r, err := c.OSMgt.GetConfigWithResponse(ctx)
 		if err != nil {
-			return nil, diag.NewErrorDiagnostic("os-mgt nicht erreichbar", err.Error())
+			return nil, diag.NewErrorDiagnostic("os-mgt not reachable", err.Error())
 		}
 		if r.JSON200 == nil {
 			return nil, APIError("os-mgt", r.StatusCode(), r.Body)
@@ -106,11 +106,11 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 		return
 	}
 	if e.clients == nil {
-		resp.Diagnostics.AddError("Provider nicht konfiguriert", "Der Provider dhbwcloud wurde nicht konfiguriert.")
+		resp.Diagnostics.AddError("Provider not configured", "The dhbwcloud provider has not been configured.")
 		return
 	}
 	if e.clients.OSMgtErr != nil {
-		resp.Diagnostics.AddError("os-mgt nicht konfiguriert", e.clients.OSMgtErr.Error())
+		resp.Diagnostics.AddError("os-mgt not configured", e.clients.OSMgtErr.Error())
 		return
 	}
 	info, d := e.clients.openStackConfig(ctx)
@@ -119,7 +119,7 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 		return
 	}
 	if info == nil || info.AuthUrl == nil || *info.AuthUrl == "" {
-		resp.Diagnostics.AddError("OpenStack-Zugangsdaten nicht aktiviert", "Auf dieser DHBW-Cloud-Instanz sind OpenStack-Zugangsdaten nicht aktiviert (os-mgt nennt keinen Zugangsdaten-Block unter /v1/config). Wende dich an die Administration der Instanz.")
+		resp.Diagnostics.AddError("OpenStack credentials not enabled", "OpenStack credentials are not enabled on this DHBW Cloud instance (os-mgt reports no credentials block under /v1/config). Contact the administration of the instance.")
 		return
 	}
 
@@ -132,13 +132,13 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 		name = defaultCredentialName
 	}
 	if info.MaxTtlHours != nil && *info.MaxTtlHours > 0 && ttl > *info.MaxTtlHours {
-		resp.Diagnostics.AddAttributeError(path.Root("ttl_hours"), "Laufzeit zu lang", fmt.Sprintf("Diese DHBW-Cloud-Instanz erlaubt höchstens %d Stunden Laufzeit, angefragt sind %d.", *info.MaxTtlHours, ttl))
+		resp.Diagnostics.AddAttributeError(path.Root("ttl_hours"), "Lifetime too long", fmt.Sprintf("This DHBW Cloud instance allows a lifetime of at most %d hours, %d requested.", *info.MaxTtlHours, ttl))
 		return
 	}
 	nodeIDs := []string{m.ProjectID.ValueString()}
 	r, err := e.clients.OSMgt.CreateOpenStackCredentialsWithResponse(ctx, osmgt.CreateOpenStackCredentialsJSONRequestBody{NodeIds: &nodeIDs, Name: &name, ExpiresInHours: &ttl, Ephemeral: new(true)})
 	if err != nil {
-		resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+		resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 		return
 	}
 	if r.JSON201 == nil {
@@ -158,19 +158,19 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 		resp.Diagnostics.Append(d)
 		for _, id := range ids {
 			if err := e.delete(ctx, id); err != nil {
-				resp.Diagnostics.AddWarning("OpenStack-Zugangsdaten nicht gelöscht", fmt.Sprintf("Die Zugangsdaten %s konnten nicht wieder gelöscht werden und laufen erst zum Ablaufzeitpunkt ab: %s", id, err))
+				resp.Diagnostics.AddWarning("OpenStack credentials not deleted", fmt.Sprintf("The credentials %s could not be deleted again and only expire at their expiry time: %s", id, err))
 			}
 		}
 	}
 	if len(ids) != 1 || len(*r.JSON201.Credentials) != 1 {
-		fail(diag.NewErrorDiagnostic("Unerwartete Antwort von os-mgt", "Die Antwort enthält nicht genau eine Zugangsdaten-ID."))
+		fail(diag.NewErrorDiagnostic("Unexpected response from os-mgt", "The response does not contain exactly one credentials ID."))
 		return
 	}
 	cred := (*r.JSON201.Credentials)[0]
 	id := ids[0]
 	secret, err := secretFromCloudsYAML(deref(r.JSON201.CloudsYaml), id)
 	if err != nil {
-		fail(diag.NewErrorDiagnostic("Unerwartete Antwort von os-mgt", err.Error()))
+		fail(diag.NewErrorDiagnostic("Unexpected response from os-mgt", err.Error()))
 		return
 	}
 
@@ -200,7 +200,7 @@ func (e *openStackCredentialsEphemeral) pruneExpired(ctx context.Context, name, 
 		err = fmt.Errorf("%s: %s", dg.Summary(), dg.Detail())
 	}
 	if err != nil {
-		diags.AddWarning("Abgelaufene OpenStack-Zugangsdaten nicht aufgeräumt", fmt.Sprintf("Die Liste der eigenen Zugangsdaten ließ sich nicht lesen, deshalb wurden abgelaufene Zugangsdaten früherer Läufe nicht gelöscht: %s", err))
+		diags.AddWarning("Expired OpenStack credentials not cleaned up", fmt.Sprintf("The list of your own credentials could not be read, so expired credentials from earlier runs were not deleted: %s", err))
 		return diags
 	}
 	var failed []string
@@ -218,7 +218,7 @@ func (e *openStackCredentialsEphemeral) pruneExpired(ctx context.Context, name, 
 		}
 	}
 	if len(failed) > 0 {
-		diags.AddWarning("Abgelaufene OpenStack-Zugangsdaten nicht gelöscht", "Abgelaufene Zugangsdaten früherer Läufe ließen sich nicht löschen; der nächste Lauf versucht es erneut: "+strings.Join(failed, "; "))
+		diags.AddWarning("Expired OpenStack credentials not deleted", "Expired credentials from earlier runs could not be deleted; the next run will try again: "+strings.Join(failed, "; "))
 	}
 	return diags
 }
@@ -228,17 +228,17 @@ func (e *openStackCredentialsEphemeral) Close(ctx context.Context, req ephemeral
 	raw, d := req.Private.GetKey(ctx, privateCredentialID)
 	var id string
 	if d.HasError() || len(raw) == 0 || json.Unmarshal(raw, &id) != nil || id == "" {
-		resp.Diagnostics.AddWarning("OpenStack-Zugangsdaten nicht gelöscht", "Die ID der Zugangsdaten ist nicht bekannt, deshalb wurden sie nicht gelöscht. Sie laufen von selbst ab.")
+		resp.Diagnostics.AddWarning("OpenStack credentials not deleted", "The ID of the credentials is not known, so they were not deleted. They expire on their own.")
 		return
 	}
 	if err := e.delete(ctx, id); err != nil {
-		resp.Diagnostics.AddWarning("OpenStack-Zugangsdaten nicht gelöscht", fmt.Sprintf("Die Zugangsdaten %s konnten nicht gelöscht werden und laufen deshalb erst zum Ablaufzeitpunkt ab: %s", id, err))
+		resp.Diagnostics.AddWarning("OpenStack credentials not deleted", fmt.Sprintf("The credentials %s could not be deleted and therefore only expire at their expiry time: %s", id, err))
 	}
 }
 
 func (e *openStackCredentialsEphemeral) delete(ctx context.Context, id string) error {
 	if e.clients == nil || e.clients.OSMgt == nil {
-		return fmt.Errorf("os-mgt ist nicht konfiguriert")
+		return fmt.Errorf("os-mgt is not configured")
 	}
 	r, err := e.clients.OSMgt.DeleteOpenStackCredentialWithResponse(ctx, id)
 	if err != nil {
@@ -252,7 +252,7 @@ func (e *openStackCredentialsEphemeral) delete(ctx context.Context, id string) e
 }
 
 // errCloudsYAML is all that is ever said about a clouds.yaml that cannot be used: nothing of its content may reach a diagnostic.
-var errCloudsYAML = errors.New("Die Antwort von os-mgt enthält kein lesbares Geheimnis zur neuen Application Credential. Sie wurde wieder gelöscht; versuche es erneut.")
+var errCloudsYAML = errors.New("The response from os-mgt does not contain a readable secret for the new application credential. It was deleted again; try again.")
 
 // secretFromCloudsYAML takes the secret of credential id out of the clouds.yaml the server returns: the credential list itself never carries secrets.
 func secretFromCloudsYAML(doc, id string) (string, error) {

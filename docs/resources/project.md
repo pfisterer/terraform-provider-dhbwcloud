@@ -3,23 +3,23 @@
 page_title: "dhbwcloud_project Resource - dhbwcloud"
 subcategory: ""
 description: |-
-  Ein Projekt im Self-Service der DHBW Cloud. Das Projekt wird bei einem Budget beantragt (parent_id) und entsteht erst, wenn die Verwaltenden des Budgets es genehmigt haben, sofern das Budget nicht automatisch genehmigt. Achtung: terraform destroy eines genehmigten Projekts gibt es frei und löscht es endgültig, einschließlich aller Server, Volumes und Netze darin; das lässt sich nicht rückgängig machen. Wartet das Projekt noch auf Genehmigung, zieht destroy nur den Antrag zurück.
+  A project in the DHBW Cloud self-service. The project is requested from a budget (parent_id) and only comes into existence once the budget's administrators have approved it, unless the budget approves automatically. Caution: terraform destroy of an approved project releases it and deletes it permanently, including all servers, volumes and networks in it; this cannot be undone. If the project is still waiting for approval, destroy only withdraws the request.
 ---
 
 # dhbwcloud_project (Resource)
 
-Ein Projekt im Self-Service der DHBW Cloud. Das Projekt wird bei einem Budget beantragt (parent_id) und entsteht erst, wenn die Verwaltenden des Budgets es genehmigt haben, sofern das Budget nicht automatisch genehmigt. Achtung: terraform destroy eines genehmigten Projekts gibt es frei und löscht es endgültig, einschließlich aller Server, Volumes und Netze darin; das lässt sich nicht rückgängig machen. Wartet das Projekt noch auf Genehmigung, zieht destroy nur den Antrag zurück.
+A project in the DHBW Cloud self-service. The project is requested from a budget (parent_id) and only comes into existence once the budget's administrators have approved it, unless the budget approves automatically. Caution: terraform destroy of an approved project releases it and deletes it permanently, including all servers, volumes and networks in it; this cannot be undone. If the project is still waiting for approval, destroy only withdraws the request.
 
 ## Example Usage
 
 ```terraform
-# Beantragt ein Projekt beim Budget und wartet bis zu 10 Minuten auf die Genehmigung. Genehmigt das Budget nicht automatisch, endet der Lauf nach der Wartezeit mit einer Warnung, die sagt, wer genehmigen muss; das Projekt bleibt als Antrag (status = pending) im State. ACHTUNG: tofu destroy löscht das Projekt endgültig mit allem, was darin läuft.
+# Requests a project from the budget and waits up to 10 minutes for approval. If the budget does not approve automatically, the run ends after the wait time with a warning that says who has to approve; the project stays in the state as a request (status = pending). CAUTION: tofu destroy deletes the project permanently, together with everything running in it.
 resource "dhbwcloud_project" "lab" {
-  name      = "Praktikum Cloud Computing"
-  parent_id = "b_1234" # ID des Budgets, bei dem das Projekt beantragt wird
-  reason    = "Praktikum im Wintersemester"
+  name      = "Cloud Computing Lab Course"
+  parent_id = "b_1234" # ID of the budget the project is requested from
+  reason    = "Lab course in the winter semester"
 
-  # Schlüssel sind die IDs der Ressourcen im Portal: cores (Kerne), ram und storage (jeweils GB).
+  # The keys are the resource IDs in the portal: cores, ram and storage (GB each).
   limits = {
     cores   = 16
     ram     = 64
@@ -29,11 +29,11 @@ resource "dhbwcloud_project" "lab" {
   termination_date = "2027-03-31"
 
   members = [
-    { token = "user:dozent@dhbw.de", role = "member" },
-    { token = "group:kurs-2026", role = "reader" },
+    { token = "user:lecturer@dhbw.de", role = "member" },
+    { token = "group:course-2026", role = "reader" },
   ]
 
-  # wait_for_active = false  # nicht auf die Genehmigung warten
+  # wait_for_active = false  # do not wait for approval
   # wait_timeout    = "30m"
 }
 
@@ -47,28 +47,28 @@ output "openstack_project_id" {
 
 ### Required
 
-- `limits` (Map of Number) Beantragte Ressourcen (Ressource zu Menge), z. B. cores (Kerne), ram (Arbeitsspeicher in GB) und storage (Speicher in GB). Die Schlüssel sind die IDs der Ressourcen, wie sie das Portal und GET /v1/config der os-mgt-API nennen; ein unbekannter Schlüssel wird beim Apply abgelehnt. Eine spätere Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; solange er wartet, zeigen State und Refresh die beantragten Werte, erst nach der Entscheidung die genehmigten. Ein Antrag enthält nur, was sich gegenüber dem Genehmigten ändert oder schon im wartenden Antrag steht; eine reine Änderung des Enddatums lässt die Ressourcen also unberührt. Wird der Antrag abgelehnt oder anders genehmigt, zeigt der nächste Plan den Unterschied, und ein Apply stellt den Antrag erneut, bis du die Konfiguration anpasst. Vom Server ergänzte Schlüssel, die hier nicht stehen, werden ignoriert; ein Schlüssel, den du aus der Konfiguration entfernst, wird nicht mehr verwaltet und behält seinen Wert (setze ihn auf 0, um ihn zurückzugeben).
-- `name` (String) Name des Projekts. Eine Umbenennung wirkt sofort und braucht keine Genehmigung.
-- `parent_id` (String) ID des Budgets, bei dem das Projekt beantragt wird und aus dem es seine Ressourcen bezieht. Eine Änderung ersetzt das Projekt, also löscht das alte endgültig.
+- `limits` (Map of Number) Requested resources (resource to amount), e.g. cores, ram (memory in GB) and storage (storage in GB). The keys are the resource IDs as the portal and GET /v1/config of the os-mgt API name them; an unknown key is rejected on apply. A later change is a change request and may wait for approval; while it waits, state and refresh show the requested values, and only after the decision the approved ones. A request contains only what differs from the approved state or is already in the pending request; a pure change of the end date therefore leaves the resources untouched. If the request is rejected or approved differently, the next plan shows the difference, and an apply files the request again until you adjust the configuration. Keys added by the server that are not listed here are ignored; a key you remove from the configuration is no longer managed and keeps its value (set it to 0 to give it back).
+- `name` (String) Name of the project. A rename takes effect immediately and needs no approval.
+- `parent_id` (String) ID of the budget the project is requested from and draws its resources from. A change replaces the project, so the old one is deleted permanently.
 
 ### Optional
 
-- `members` (Attributes List) Personen und Gruppen mit Zugriff auf das Projekt. Ohne Angabe bleiben die Mitglieder unverändert; eine leere Liste entfernt alle. (see [below for nested schema](#nestedatt--members))
-- `reason` (String) Begründung des Antrags; sie wird beim Anlegen und bei Änderungsanträgen mitgeschickt und nicht aus dem Portal zurückgelesen.
-- `termination_date` (String) Enddatum des Projekts als Datum (JJJJ-MM-TT, ohne Uhrzeit; so speichert es der Server). Ohne Angabe gilt das spätestmögliche Ende des Budgets. Eine Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; solange sie wartet, zeigt der State das beantragte Datum. Nach einer Ablehnung zeigt der nächste Plan den Unterschied, und ein Apply stellt den Antrag erneut.
-- `wait_for_active` (Boolean) Beim Anlegen warten, bis das Projekt genehmigt und in OpenStack eingerichtet ist. Standard true.
-- `wait_timeout` (String) Wie lange beim Anlegen auf die Genehmigung gewartet wird, z. B. 10m. Danach endet der Lauf mit einer Warnung, nicht mit einem Fehler; das Projekt bleibt als Antrag (status = pending) im State, ein weiterer Lauf stellt keinen zweiten Antrag. Abhängige Ressourcen sehen dann keystone_project_id = "" und müssen damit umgehen können, z. B. mit einer precondition. Wurde der Antrag abgelehnt, entfernt der nächste Refresh das Projekt aus dem State, und der nächste Lauf stellt den Antrag erneut (die Verwaltenden werden wieder benachrichtigt).
+- `members` (Attributes List) People and groups with access to the project. If not set, the members stay unchanged; an empty list removes all. (see [below for nested schema](#nestedatt--members))
+- `reason` (String) Reason for the request; it is sent on create and with change requests and is not read back from the portal.
+- `termination_date` (String) End date of the project as a date (YYYY-MM-DD, without a time of day; this is how the server stores it). If not set, the latest possible end of the budget applies. A change is a change request and may wait for approval; while it waits, the state shows the requested date. After a rejection the next plan shows the difference, and an apply files the request again.
+- `wait_for_active` (Boolean) On create, wait until the project has been approved and set up in OpenStack. Default true.
+- `wait_timeout` (String) How long to wait for approval on create, e.g. 10m. After that the run ends with a warning, not an error; the project stays in the state as a request (status = pending), and another run does not file a second request. Dependent resources then see keystone_project_id = "" and must be able to cope with that, e.g. with a precondition. If the request was rejected, the next refresh removes the project from the state, and the next run files the request again (the administrators are notified again).
 
 ### Read-Only
 
-- `id` (String) Knoten-ID des Projekts im Self-Service.
-- `keystone_project_id` (String) ID des OpenStack-Projekts; leer, solange das Projekt nicht eingerichtet ist. Einmal gesetzt ändert sie sich nicht mehr, auch nicht bei Änderungen am Projekt; Ressourcen, die sie verwenden, werden deshalb nicht ersetzt.
-- `status` (String) Status im Self-Service, z. B. pending (wartet auf Genehmigung) oder approved. Bei einer Änderung am Projekt zeigt der Plan ihn als (known after apply), weil sich der Status bis zum Apply ändern kann (etwa durch eine Genehmigung).
+- `id` (String) Node ID of the project in the self-service.
+- `keystone_project_id` (String) ID of the OpenStack project; empty until the project has been set up. Once set, it does not change any more, not even when the project is changed; resources that use it are therefore not replaced.
+- `status` (String) Status in the self-service, e.g. pending (waiting for approval) or approved. When the project is changed, the plan shows it as (known after apply), because the status can change before the apply (for example through an approval).
 
 <a id="nestedatt--members"></a>
 ### Nested Schema for `members`
 
 Required:
 
-- `role` (String) member oder reader.
-- `token` (String) user:<E-Mail> oder group:<Name>.
+- `role` (String) member or reader.
+- `token` (String) user:<email> or group:<name>.

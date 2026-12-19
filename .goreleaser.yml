@@ -1,4 +1,4 @@
-# Nach terraform-provider-scaffolding-framework. Archive und Prüfsummen heißen so, wie die Terraform- und OpenTofu-Registry es erwarten.
+# After terraform-provider-scaffolding-framework. Archives and checksums are named the way the Terraform and OpenTofu registries expect.
 version: 2
 
 before:

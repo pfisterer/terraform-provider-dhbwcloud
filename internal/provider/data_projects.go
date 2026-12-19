@@ -28,20 +28,20 @@ func (d *projectsDataSource) Metadata(_ context.Context, req datasource.Metadata
 
 func (d *projectsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Alle Projekte, die der API-Token im Self-Service sieht (nur Projekte, keine Budgets).",
+		Description: "All projects the API token can see in the self-service (projects only, no budgets).",
 		Attributes: map[string]schema.Attribute{
 			"projects": schema.ListNestedAttribute{
 				Computed:    true,
-				Description: "Die Projekte, jeweils mit denselben Attributen wie dhbwcloud_project.",
+				Description: "The projects, each with the same attributes as dhbwcloud_project.",
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"id":                  schema.StringAttribute{Computed: true, Description: "Knoten-ID des Projekts."},
-					"name":                schema.StringAttribute{Computed: true, Description: "Name des Projekts."},
-					"status":              schema.StringAttribute{Computed: true, Description: "Status im Self-Service."},
-					"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID des OpenStack-Projekts; leer, solange das Projekt noch nicht eingerichtet ist."},
-					"owner":               schema.StringAttribute{Computed: true, Description: "Eigentümer des Projekts."},
-					"budget_ids":          schema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "IDs der finanzierenden Budgets."},
-					"termination_date":    schema.StringAttribute{Computed: true, Description: "Enddatum des Projekts."},
-					"limits":              schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Zugeteilte Ressourcen (Ressource zu Menge)."},
+					"id":                  schema.StringAttribute{Computed: true, Description: "Node ID of the project."},
+					"name":                schema.StringAttribute{Computed: true, Description: "Name of the project."},
+					"status":              schema.StringAttribute{Computed: true, Description: "Status in the self-service."},
+					"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID of the OpenStack project; empty until the project has been set up."},
+					"owner":               schema.StringAttribute{Computed: true, Description: "Owner of the project."},
+					"budget_ids":          schema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "IDs of the funding budgets."},
+					"termination_date":    schema.StringAttribute{Computed: true, Description: "End date of the project."},
+					"limits":              schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Allocated resources (resource to amount)."},
 				}},
 			},
 		},
@@ -56,7 +56,7 @@ func (d *projectsDataSource) Configure(_ context.Context, req datasource.Configu
 
 func (d *projectsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
 	if d.clients.OSMgt == nil {
-		resp.Diagnostics.AddError("os-mgt nicht konfiguriert", d.clients.OSMgtErr.Error())
+		resp.Diagnostics.AddError("os-mgt not configured", d.clients.OSMgtErr.Error())
 		return
 	}
 	nodes, dg := listMyProjects(ctx, d.clients.OSMgt)

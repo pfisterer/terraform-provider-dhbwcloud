@@ -1,4 +1,4 @@
-# Alle Projekte, die das API-Token sieht, mit denselben Attributen wie dhbwcloud_project.
+# All projects the API token can see, with the same attributes as dhbwcloud_project.
 data "dhbwcloud_projects" "all" {}
 
 output "active_project_names" {

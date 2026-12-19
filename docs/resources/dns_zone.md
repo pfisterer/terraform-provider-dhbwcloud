@@ -3,19 +3,19 @@
 page_title: "dhbwcloud_dns_zone Resource - dhbwcloud"
 subcategory: ""
 description: |-
-  Eine DNS-Zone in der DHBW Cloud. Welche Namen angelegt werden dürfen und wie viele Zonen eine Person hat, bestimmt die DNS-API; ihre Meldung wird unverändert angezeigt. Der TSIG-Schlüssel der Zone steht im State (sensitive) und wird von dhbwcloud_dns_record genutzt. terraform destroy löscht die Zone mit allen Einträgen für alle Besitzer.
+  A DNS zone in the DHBW Cloud. Which names may be created and how many zones a person can have is determined by the DNS API; its message is shown unchanged. The zone's TSIG key is stored in the state (sensitive) and used by dhbwcloud_dns_record. terraform destroy deletes the zone with all records for all owners.
 ---
 
 # dhbwcloud_dns_zone (Resource)
 
-Eine DNS-Zone in der DHBW Cloud. Welche Namen angelegt werden dürfen und wie viele Zonen eine Person hat, bestimmt die DNS-API; ihre Meldung wird unverändert angezeigt. Der TSIG-Schlüssel der Zone steht im State (sensitive) und wird von dhbwcloud_dns_record genutzt. terraform destroy löscht die Zone mit allen Einträgen für alle Besitzer.
+A DNS zone in the DHBW Cloud. Which names may be created and how many zones a person can have is determined by the DNS API; its message is shown unchanged. The zone's TSIG key is stored in the state (sensitive) and used by dhbwcloud_dns_record. terraform destroy deletes the zone with all records for all owners.
 
 ## Example Usage
 
 ```terraform
-# Legt eine DNS-Zone an. Der TSIG-Schlüssel steht (sensitive) im State. tofu destroy löscht die Zone mit allen Einträgen.
-resource "dhbwcloud_dns_zone" "labor" {
-  name = "labor.example.org" # kleingeschrieben, ohne Punkt am Ende
+# Creates a DNS zone. The TSIG key is in the state (sensitive). tofu destroy deletes the zone with all its records.
+resource "dhbwcloud_dns_zone" "lab" {
+  name = "lab.example.org" # lowercase, without a trailing dot
 }
 ```
 
@@ -24,11 +24,11 @@ resource "dhbwcloud_dns_zone" "labor" {
 
 ### Required
 
-- `name` (String) Name der Zone, kleingeschrieben und ohne Punkt am Ende (so speichert ihn die API). Eine Änderung ersetzt die Zone.
+- `name` (String) Name of the zone, lowercase and without a trailing dot (this is how the API stores it). A change replaces the zone.
 
 ### Read-Only
 
-- `id` (String) Name der Zone.
-- `tsig_algorithm` (String) Algorithmus des TSIG-Schlüssels, z. B. hmac-sha256.
-- `tsig_key` (String, Sensitive) TSIG-Schlüssel der Zone. Mit einem nur lesenden API-Token liefert die API ihn nicht; der State behält dann den bekannten Wert.
-- `tsig_key_name` (String) Name des TSIG-Schlüssels, mit dem Einträge der Zone geschrieben werden.
+- `id` (String) Name of the zone.
+- `tsig_algorithm` (String) Algorithm of the TSIG key, e.g. hmac-sha256.
+- `tsig_key` (String, Sensitive) TSIG key of the zone. With a read-only API token the API does not return it; the state then keeps the known value.
+- `tsig_key_name` (String) Name of the TSIG key used to write records of the zone.

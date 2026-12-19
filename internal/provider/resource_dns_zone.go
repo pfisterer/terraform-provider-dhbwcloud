@@ -54,20 +54,20 @@ func (zoneNameValidator) ValidateString(_ context.Context, req validator.StringR
 	}
 	s := req.ConfigValue.ValueString()
 	if s == "" || s != strings.ToLower(strings.TrimSpace(s)) || strings.HasSuffix(s, ".") {
-		resp.Diagnostics.AddAttributeError(req.Path, "Ungültiger Zonenname", fmt.Sprintf("Der Zonenname muss kleingeschrieben sein und darf nicht mit einem Punkt enden, z. B. labor.example.org; erhalten %q. Die API speichert Zonen in dieser Schreibweise.", s))
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid zone name", fmt.Sprintf("The zone name must be lowercase and must not end with a dot, e.g. lab.example.org; got %q. The API stores zones in this form.", s))
 	}
 }
 
 func (r *dnsZoneResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Eine DNS-Zone in der DHBW Cloud. Welche Namen angelegt werden dürfen und wie viele Zonen eine Person hat, bestimmt die DNS-API; ihre Meldung wird unverändert angezeigt. Der TSIG-Schlüssel der Zone steht im State (sensitive) und wird von dhbwcloud_dns_record genutzt. terraform destroy löscht die Zone mit allen Einträgen für alle Besitzer.",
+		Description: "A DNS zone in the DHBW Cloud. Which names may be created and how many zones a person can have is determined by the DNS API; its message is shown unchanged. The zone's TSIG key is stored in the state (sensitive) and used by dhbwcloud_dns_record. terraform destroy deletes the zone with all records for all owners.",
 		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{Computed: true, Description: "Name der Zone.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"id": schema.StringAttribute{Computed: true, Description: "Name of the zone.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"name": schema.StringAttribute{Required: true, Validators: []validator.String{zoneNameValidator{}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				Description: "Name der Zone, kleingeschrieben und ohne Punkt am Ende (so speichert ihn die API). Eine Änderung ersetzt die Zone."},
-			"tsig_key_name":  schema.StringAttribute{Computed: true, Description: "Name des TSIG-Schlüssels, mit dem Einträge der Zone geschrieben werden.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"tsig_algorithm": schema.StringAttribute{Computed: true, Description: "Algorithmus des TSIG-Schlüssels, z. B. hmac-sha256.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"tsig_key":       schema.StringAttribute{Computed: true, Sensitive: true, Description: "TSIG-Schlüssel der Zone. Mit einem nur lesenden API-Token liefert die API ihn nicht; der State behält dann den bekannten Wert.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+				Description: "Name of the zone, lowercase and without a trailing dot (this is how the API stores it). A change replaces the zone."},
+			"tsig_key_name":  schema.StringAttribute{Computed: true, Description: "Name of the TSIG key used to write records of the zone.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"tsig_algorithm": schema.StringAttribute{Computed: true, Description: "Algorithm of the TSIG key, e.g. hmac-sha256.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"tsig_key":       schema.StringAttribute{Computed: true, Sensitive: true, Description: "TSIG key of the zone. With a read-only API token the API does not return it; the state then keeps the known value.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		},
 	}
 }
@@ -88,11 +88,11 @@ func (r *dnsZoneResource) ImportState(ctx context.Context, req resource.ImportSt
 // dnsAPI returns the DNS client or reports why there is none.
 func dnsAPI(c *Clients, diags *diag.Diagnostics) *dynz.ClientWithResponses {
 	if c == nil || c.DNS == nil {
-		msg := "Der Provider ist nicht konfiguriert."
+		msg := "The provider is not configured."
 		if c != nil && c.DNSErr != nil {
 			msg = c.DNSErr.Error()
 		}
-		diags.AddError("DNS nicht konfiguriert", msg)
+		diags.AddError("DNS not configured", msg)
 		return nil
 	}
 	return c.DNS
@@ -130,7 +130,7 @@ func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest
 	name := plan.Name.ValueString()
 	res, err := api.CreateZoneWithResponse(ctx, name)
 	if err != nil {
-		resp.Diagnostics.AddError("DNS-Zone konnte nicht angelegt werden", err.Error())
+		resp.Diagnostics.AddError("DNS zone could not be created", err.Error())
 		return
 	}
 	if res.StatusCode() != http.StatusCreated && res.StatusCode() != http.StatusOK {
@@ -144,7 +144,7 @@ func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest
 	k := keyOf(created)
 	if !k.complete() {
 		// The zone exists now but its key is unknown; an error would leave an unmanaged zone, so state it and let the next refresh read the key.
-		resp.Diagnostics.AddWarning("TSIG-Schlüssel fehlt in der Antwort", "Die Zone wurde angelegt, aber die Antwort der API enthielt keinen TSIG-Schlüssel. Er wird beim nächsten Refresh gelesen.")
+		resp.Diagnostics.AddWarning("TSIG key missing in the response", "The zone was created, but the API response did not contain a TSIG key. It is read on the next refresh.")
 	}
 	plan.ID = types.StringValue(name)
 	if k.complete() {
@@ -164,7 +164,7 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 	res, err := api.GetZoneWithResponse(ctx, st.Name.ValueString())
 	if err != nil {
-		resp.Diagnostics.AddError("DNS-Zone konnte nicht gelesen werden", err.Error())
+		resp.Diagnostics.AddError("DNS zone could not be read", err.Error())
 		return
 	}
 	switch {
@@ -173,7 +173,7 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	case isNotOwner(res.StatusCode(), res.Body):
 		// The server answers 403 when the caller is no longer an owner of the zone; for this state it is gone.
-		resp.Diagnostics.AddWarning("DNS-Zone nicht mehr zugänglich", fmt.Sprintf("Die Zone %s gehört dir laut DNS-API nicht mehr und wird aus dem State entfernt. Die Zone selbst bleibt bestehen.", st.Name.ValueString()))
+		resp.Diagnostics.AddWarning("DNS zone no longer accessible", fmt.Sprintf("According to the DNS API, the zone %s is no longer yours and is removed from the state. The zone itself remains.", st.Name.ValueString()))
 		resp.State.RemoveResource(ctx)
 		return
 	case res.StatusCode() != http.StatusOK:
@@ -194,7 +194,7 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 // Update is never called: the only configurable attribute forces replacement.
 func (r *dnsZoneResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("Zone kann nicht geändert werden", "Eine Änderung des Zonennamens ersetzt die Zone; dieser Pfad sollte nie erreicht werden.")
+	resp.Diagnostics.AddError("Zone cannot be changed", "Changing the zone name replaces the zone; this path should never be reached.")
 }
 
 func (r *dnsZoneResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -206,7 +206,7 @@ func (r *dnsZoneResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	res, err := api.DeleteZoneWithResponse(ctx, st.Name.ValueString())
 	if err != nil {
-		resp.Diagnostics.AddError("DNS-Zone konnte nicht gelöscht werden", err.Error())
+		resp.Diagnostics.AddError("DNS zone could not be deleted", err.Error())
 		return
 	}
 	switch res.StatusCode() {

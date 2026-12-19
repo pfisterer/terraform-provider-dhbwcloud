@@ -2,20 +2,20 @@
 page_title: "dhbwcloud Provider"
 subcategory: ""
 description: |-
-  Provider für den Self-Service der DHBW Cloud: OpenStack-Zugangsdaten, Projekte und DNS.
+  Provider for the DHBW Cloud self-service: OpenStack credentials, projects and DNS.
 ---
 
 # dhbwcloud Provider
 
-Provider für den Self-Service der DHBW Cloud: OpenStack-Zugangsdaten, Projekte und DNS.
+Provider for the DHBW Cloud self-service: OpenStack credentials, projects and DNS.
 
-Mindestversionen: OpenTofu 1.11 bzw. Terraform 1.10 (der Provider nutzt ephemeral resources, Protokoll 6).
+Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6).
 
-Jeder Wert wird in dieser Reihenfolge gesucht: Attribut im `provider`-Block, Umgebungsvariable, Zugangsdatei `~/.config/dhbw-cloud/credentials.json` (oder die Datei aus `DHBW_CLOUD_CREDENTIALS_FILE`). Fehlt eine Datei, ist das kein Fehler; ein fehlendes Token stört erst, wenn eine Ressource des jeweiligen Dienstes benutzt wird.
+Each value is looked up in this order: attribute in the `provider` block, environment variable, credentials file `~/.config/dhbw-cloud/credentials.json` (or the file named by `DHBW_CLOUD_CREDENTIALS_FILE`). A missing file is not an error; a missing token only matters once a resource of the respective service is used.
 
-Projekte (`dhbwcloud_project`) und die Infrastruktur darin gehören in getrennte Stacks, weil die OpenStack-Zugangsdaten erst existieren, wenn das Projekt genehmigt und eingerichtet ist; ein vollständiges Beispiel mit beiden Stacks liegt unter `examples/full/` im Repository.
+Projects (`dhbwcloud_project`) and the infrastructure in them belong in separate stacks, because the OpenStack credentials only exist once the project has been approved and set up; a complete example with both stacks is in `examples/full/` in the repository.
 
-## Beispiel
+## Example
 
 ```terraform
 terraform {
@@ -26,7 +26,7 @@ terraform {
   }
 }
 
-# Alle Werte sind optional und kommen sonst aus Umgebungsvariablen oder ~/.config/dhbw-cloud/credentials.json.
+# All values are optional and otherwise come from environment variables or ~/.config/dhbw-cloud/credentials.json.
 provider "dhbwcloud" {}
 ```
 
@@ -35,7 +35,7 @@ provider "dhbwcloud" {}
 
 ### Optional
 
-- `dns_token` (String, Sensitive) API-Token der DNS-API. Umgebungsvariable DHBW_CLOUD_DNS_TOKEN oder Zugangsdatei.
-- `dns_url` (String) URL der DNS-API. Standard https://dyndnsapi.dhbw.cloud, Umgebungsvariable DHBW_CLOUD_DNS_URL.
-- `os_mgt_token` (String, Sensitive) API-Token der os-mgt-API. Umgebungsvariable DHBW_CLOUD_OS_MGT_TOKEN oder Zugangsdatei.
-- `os_mgt_url` (String) URL der os-mgt-API. Standard https://os-mgt-api.apps.dhbw.cloud, Umgebungsvariable DHBW_CLOUD_OS_MGT_URL.
+- `dns_token` (String, Sensitive) API token of the DNS API. Environment variable DHBW_CLOUD_DNS_TOKEN or credentials file.
+- `dns_url` (String) URL of the DNS API. Default https://dyndnsapi.dhbw.cloud, environment variable DHBW_CLOUD_DNS_URL.
+- `os_mgt_token` (String, Sensitive) API token of the os-mgt API. Environment variable DHBW_CLOUD_OS_MGT_TOKEN or credentials file.
+- `os_mgt_url` (String) URL of the os-mgt API. Default https://os-mgt-api.apps.dhbw.cloud, environment variable DHBW_CLOUD_OS_MGT_URL.

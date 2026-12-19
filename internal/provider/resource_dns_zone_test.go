@@ -77,11 +77,11 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/zones/"):
 		if f.zoneLimit {
-			reply(403, map[string]any{"error": "Pro Person lassen sich höchstens 2 Zonen anlegen; dieses Konto hat bereits 2.", "code": "forbidden"})
+			reply(403, map[string]any{"error": "At most 2 zones can be created per person; this account already has 2.", "code": "forbidden"})
 			return
 		}
 		if f.readOnly {
-			reply(403, map[string]any{"error": "Dieses API-Token darf nur lesen.", "code": "read_only"})
+			reply(403, map[string]any{"error": "This API token is read-only.", "code": "read_only"})
 			return
 		}
 		f.zones[zone] = true
@@ -104,7 +104,7 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !f.zones[zone] {
-			reply(404, map[string]any{"error": "Die Zone gibt es nicht.", "code": "not_found"})
+			reply(404, map[string]any{"error": "The zone does not exist.", "code": "not_found"})
 			return
 		}
 		reply(200, map[string]any{"zoneData": map[string]any{"zone": zone, "zone_keys": f.keyJSON()}, "owners": []string{"a@b.de"}})
@@ -117,7 +117,7 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if f.listFails {
-			reply(500, map[string]any{"error": "Die Zonenübertragung ist fehlgeschlagen."})
+			reply(500, map[string]any{"error": "The zone transfer failed."})
 			return
 		}
 		z := r.URL.Query().Get("zone")
@@ -396,7 +396,7 @@ func TestZoneLimitReachedPassesAPIMessage(t *testing.T) {
 	f.zoneLimit = true
 	h := newDNSHarness(t, f.URL, zoneType)
 	st, ds := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
-	if !hasError(ds) || !strings.Contains(diagText(ds), "Pro Person lassen sich höchstens 2 Zonen anlegen") {
+	if !hasError(ds) || !strings.Contains(diagText(ds), "At most 2 zones can be created per person") {
 		t.Fatalf("want the API text, got %q", diagText(ds))
 	}
 	if !st.IsNull() {
@@ -531,9 +531,9 @@ var wrongAnswers = []struct {
 	status int
 	text   string
 }{
-	{"ingest token", 403, "Dieses Token darf nur Zonen-Ereignisse einliefern."},
-	{"platform identity", 403, "Plattformdienst nicht konfiguriert."},
-	{"expired token", 401, "Token ungültig."},
+	{"ingest token", 403, "This token may only deliver zone events."},
+	{"platform identity", 403, "Platform service not configured."},
+	{"expired token", 401, "Token invalid."},
 }
 
 func TestZoneReadWrongTokenKeepsStateWithError(t *testing.T) {
@@ -567,7 +567,7 @@ func TestZoneReadNotOwnerCodeRemovesWhateverTheText(t *testing.T) {
 	f := newFakeDNS(t)
 	h := newDNSHarness(t, f.URL, zoneType)
 	st, _ := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
-	f.zoneGetStatus, f.zoneGetText, f.zoneGetCode = 403, "Diese Zone ist nicht deine.", "not_owner"
+	f.zoneGetStatus, f.zoneGetText, f.zoneGetCode = 403, "This zone is not yours.", "not_owner"
 	out, ds := h.refresh(st)
 	if hasError(ds) || !out.IsNull() || !strings.Contains(warnText(ds), "lab.example.org") {
 		t.Fatalf("want removal with a warning, null=%v %s", out.IsNull(), diagText(ds))

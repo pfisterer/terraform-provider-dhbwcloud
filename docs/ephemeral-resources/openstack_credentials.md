@@ -3,17 +3,17 @@
 page_title: "dhbwcloud_openstack_credentials Ephemeral Resource - dhbwcloud"
 subcategory: ""
 description: |-
-  Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht (nach einem gescheiterten Lauf erst beim nächsten Lauf, siehe ttl_hours) und landen weder in State noch in Plan und erscheinen nicht in der Projekthistorie. Die DHBW-Cloud-Instanz muss OpenStack-Zugangsdaten anbieten; das schaltet ihre Administration ein. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.
+  Short-lived OpenStack credentials (application credential) for a project. They are created at the start of the run and deleted at the end (after a failed run only during the next run, see ttl_hours), do not end up in state or plan, and do not appear in the project history. The DHBW Cloud instance must offer OpenStack credentials; its administration enables this. Usable for the provider configuration of the openstack provider. Projects and the infrastructure in them belong in separate stacks, because the credentials only exist once the project is active.
 ---
 
 # dhbwcloud_openstack_credentials (Ephemeral Resource)
 
-Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht (nach einem gescheiterten Lauf erst beim nächsten Lauf, siehe ttl_hours) und landen weder in State noch in Plan und erscheinen nicht in der Projekthistorie. Die DHBW-Cloud-Instanz muss OpenStack-Zugangsdaten anbieten; das schaltet ihre Administration ein. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.
+Short-lived OpenStack credentials (application credential) for a project. They are created at the start of the run and deleted at the end (after a failed run only during the next run, see ttl_hours), do not end up in state or plan, and do not appear in the project history. The DHBW Cloud instance must offer OpenStack credentials; its administration enables this. Usable for the provider configuration of the openstack provider. Projects and the infrastructure in them belong in separate stacks, because the credentials only exist once the project is active.
 
 ## Example Usage
 
 ```terraform
-# Ephemeral resources brauchen OpenTofu 1.11 oder Terraform 1.10. Projekte und die Infrastruktur darin gehören in getrennte Stacks: Die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist, deshalb kommt das Projekt aus dem Stack, der es angelegt hat (hier eine einfache Variable).
+# Ephemeral resources need OpenTofu 1.11 or Terraform 1.10. Projects and the infrastructure in them belong in separate stacks: the credentials only exist once the project is active, so the project comes from the stack that created it (here a plain variable).
 terraform {
   required_providers {
     dhbwcloud = {
@@ -28,7 +28,7 @@ terraform {
 
 variable "project_id" {
   type        = string
-  description = "Knoten-ID des Projekts im Self-Service."
+  description = "Node ID of the project in the self-service."
 }
 
 ephemeral "dhbwcloud_openstack_credentials" "p" {
@@ -36,7 +36,7 @@ ephemeral "dhbwcloud_openstack_credentials" "p" {
   ttl_hours  = 2
 }
 
-# Der openstack-Provider erkennt die Anmeldung mit Application Credential an application_credential_id und _secret.
+# The openstack provider recognises authentication with an application credential by application_credential_id and _secret.
 provider "openstack" {
   auth_url                      = ephemeral.dhbwcloud_openstack_credentials.p.auth_url
   region                        = ephemeral.dhbwcloud_openstack_credentials.p.region
@@ -50,17 +50,17 @@ provider "openstack" {
 
 ### Required
 
-- `project_id` (String) ID des Projekts (Knoten-ID im Self-Service), z. B. dhbwcloud_project.x.id.
+- `project_id` (String) ID of the project (node ID in the self-service), e.g. dhbwcloud_project.x.id.
 
 ### Optional
 
-- `name` (String) Name der Zugangsdaten. Standard "opentofu". Der Server hängt ein eigenes Suffix " #..." an. Beim Öffnen löscht die Ressource abgelaufene eigene Zugangsdaten, deren Name so beginnt (Reste gescheiterter Läufe); noch gültige bleiben unberührt.
-- `ttl_hours` (Number) Laufzeit in Stunden, 1 bis 24. Standard 2. Das Löschen am Ende des Laufs ist der Normalfall; die Laufzeit ist die Absicherung, falls es scheitert. Scheitert der Lauf (etwa ein fehlgeschlagenes Apply), ruft OpenTofu das Löschen nicht auf: Die Zugangsdaten bleiben dann bis zum Ablauf gültig und werden beim nächsten Lauf mit demselben name gelöscht, sobald sie abgelaufen sind. Eine kurze Laufzeit hält dieses Fenster klein.
+- `name` (String) Name of the credentials. Default "opentofu". The server appends a suffix of its own, " #...". When opened, the resource deletes expired credentials of its own whose name begins this way (leftovers of failed runs); credentials that are still valid are left untouched.
+- `ttl_hours` (Number) Lifetime in hours, 1 to 24. Default 2. Deleting at the end of the run is the normal case; the lifetime is the safeguard in case that fails. If the run fails (for example a failed apply), OpenTofu does not call the delete: the credentials then stay valid until they expire and are deleted during the next run with the same name once they have expired. A short lifetime keeps this window small.
 
 ### Read-Only
 
-- `application_credential_id` (String) ID der Application Credential.
-- `application_credential_secret` (String, Sensitive) Geheimnis der Application Credential.
-- `auth_url` (String) Keystone-URL für die Anmeldung.
-- `expires_at` (String) Ablaufzeitpunkt (RFC 3339).
-- `region` (String) OpenStack-Region.
+- `application_credential_id` (String) ID of the application credential.
+- `application_credential_secret` (String, Sensitive) Secret of the application credential.
+- `auth_url` (String) Keystone URL for authentication.
+- `expires_at` (String) Expiry time (RFC 3339).
+- `region` (String) OpenStack region.

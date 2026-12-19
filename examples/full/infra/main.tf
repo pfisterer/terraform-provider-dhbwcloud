@@ -1,4 +1,4 @@
-# Stack 2: legt Infrastruktur im genehmigten Projekt an. Ephemeral resources brauchen OpenTofu 1.11 oder Terraform 1.10. Die Zugangsdaten landen weder in State noch in Plan.
+# Stack 2: creates infrastructure in the approved project. Ephemeral resources need OpenTofu 1.11 or Terraform 1.10. The credentials end up in neither state nor plan.
 terraform {
   required_providers {
     dhbwcloud = {
@@ -15,7 +15,7 @@ provider "dhbwcloud" {}
 
 variable "project_id" {
   type        = string
-  description = "Knoten-ID des Projekts im Self-Service (Ausgabe project_id des Stacks projekte)."
+  description = "Node ID of the project in the self-service (output project_id of the projects stack)."
 }
 
 variable "image_name" {
@@ -38,7 +38,7 @@ ephemeral "dhbwcloud_openstack_credentials" "p" {
   ttl_hours  = 2
 }
 
-# Der openstack-Provider erkennt die Anmeldung mit Application Credential an application_credential_id und _secret.
+# The openstack provider recognises authentication with an application credential by application_credential_id and _secret.
 provider "openstack" {
   auth_url                      = ephemeral.dhbwcloud_openstack_credentials.p.auth_url
   region                        = ephemeral.dhbwcloud_openstack_credentials.p.region

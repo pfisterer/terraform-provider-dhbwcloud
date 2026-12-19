@@ -68,7 +68,7 @@ func (r *projectResource) Metadata(_ context.Context, req resource.MetadataReque
 // durationValidator accepts Go durations above zero such as 10m or 90s.
 type durationValidator struct{}
 
-func (durationValidator) Description(context.Context) string { return "Dauer wie 90s oder 10m" }
+func (durationValidator) Description(context.Context) string { return "A duration such as 90s or 10m" }
 func (v durationValidator) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
@@ -77,7 +77,7 @@ func (durationValidator) ValidateString(_ context.Context, req validator.StringR
 		return
 	}
 	if d, err := time.ParseDuration(req.ConfigValue.ValueString()); err != nil || d <= 0 {
-		resp.Diagnostics.AddAttributeError(req.Path, "Ungültige Dauer", fmt.Sprintf("wait_timeout muss eine Dauer größer als null sein, z. B. 90s oder 10m; erhalten %q.", req.ConfigValue.ValueString()))
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid duration", fmt.Sprintf("wait_timeout must be a duration greater than zero, e.g. 90s or 10m; got %q.", req.ConfigValue.ValueString()))
 	}
 }
 
@@ -88,7 +88,7 @@ var dateRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 type keepKeystoneID struct{}
 
 func (keepKeystoneID) Description(context.Context) string {
-	return "Behält die einmal gesetzte keystone_project_id aus dem State."
+	return "Keeps the keystone_project_id from the state once it has been set."
 }
 func (m keepKeystoneID) MarkdownDescription(ctx context.Context) string { return m.Description(ctx) }
 func (keepKeystoneID) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
@@ -100,28 +100,28 @@ func (keepKeystoneID) PlanModifyString(_ context.Context, req planmodifier.Strin
 
 func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Ein Projekt im Self-Service der DHBW Cloud. Das Projekt wird bei einem Budget beantragt (parent_id) und entsteht erst, wenn die Verwaltenden des Budgets es genehmigt haben, sofern das Budget nicht automatisch genehmigt. Achtung: terraform destroy eines genehmigten Projekts gibt es frei und löscht es endgültig, einschließlich aller Server, Volumes und Netze darin; das lässt sich nicht rückgängig machen. Wartet das Projekt noch auf Genehmigung, zieht destroy nur den Antrag zurück.",
+		Description: "A project in the DHBW Cloud self-service. The project is requested from a budget (parent_id) and only comes into existence once the budget's administrators have approved it, unless the budget approves automatically. Caution: terraform destroy of an approved project releases it and deletes it permanently, including all servers, volumes and networks in it; this cannot be undone. If the project is still waiting for approval, destroy only withdraws the request.",
 		Attributes: map[string]schema.Attribute{
-			"id":   schema.StringAttribute{Computed: true, Description: "Knoten-ID des Projekts im Self-Service.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"name": schema.StringAttribute{Required: true, Description: "Name des Projekts. Eine Umbenennung wirkt sofort und braucht keine Genehmigung."},
-			"parent_id": schema.StringAttribute{Required: true, Description: "ID des Budgets, bei dem das Projekt beantragt wird und aus dem es seine Ressourcen bezieht. Eine Änderung ersetzt das Projekt, also löscht das alte endgültig.",
+			"id":   schema.StringAttribute{Computed: true, Description: "Node ID of the project in the self-service.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"name": schema.StringAttribute{Required: true, Description: "Name of the project. A rename takes effect immediately and needs no approval."},
+			"parent_id": schema.StringAttribute{Required: true, Description: "ID of the budget the project is requested from and draws its resources from. A change replaces the project, so the old one is deleted permanently.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"limits": schema.MapAttribute{Required: true, ElementType: types.Int64Type, Description: "Beantragte Ressourcen (Ressource zu Menge), z. B. cores (Kerne), ram (Arbeitsspeicher in GB) und storage (Speicher in GB). Die Schlüssel sind die IDs der Ressourcen, wie sie das Portal und GET /v1/config der os-mgt-API nennen; ein unbekannter Schlüssel wird beim Apply abgelehnt. Eine spätere Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; solange er wartet, zeigen State und Refresh die beantragten Werte, erst nach der Entscheidung die genehmigten. Ein Antrag enthält nur, was sich gegenüber dem Genehmigten ändert oder schon im wartenden Antrag steht; eine reine Änderung des Enddatums lässt die Ressourcen also unberührt. Wird der Antrag abgelehnt oder anders genehmigt, zeigt der nächste Plan den Unterschied, und ein Apply stellt den Antrag erneut, bis du die Konfiguration anpasst. Vom Server ergänzte Schlüssel, die hier nicht stehen, werden ignoriert; ein Schlüssel, den du aus der Konfiguration entfernst, wird nicht mehr verwaltet und behält seinen Wert (setze ihn auf 0, um ihn zurückzugeben)."},
-			"termination_date": schema.StringAttribute{Optional: true, Computed: true, Validators: []validator.String{stringvalidator.RegexMatches(dateRE, "muss ein Datum der Form JJJJ-MM-TT sein, z. B. 2027-03-31")}, Description: "Enddatum des Projekts als Datum (JJJJ-MM-TT, ohne Uhrzeit; so speichert es der Server). Ohne Angabe gilt das spätestmögliche Ende des Budgets. Eine Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; solange sie wartet, zeigt der State das beantragte Datum. Nach einer Ablehnung zeigt der nächste Plan den Unterschied, und ein Apply stellt den Antrag erneut.",
+			"limits": schema.MapAttribute{Required: true, ElementType: types.Int64Type, Description: "Requested resources (resource to amount), e.g. cores, ram (memory in GB) and storage (storage in GB). The keys are the resource IDs as the portal and GET /v1/config of the os-mgt API name them; an unknown key is rejected on apply. A later change is a change request and may wait for approval; while it waits, state and refresh show the requested values, and only after the decision the approved ones. A request contains only what differs from the approved state or is already in the pending request; a pure change of the end date therefore leaves the resources untouched. If the request is rejected or approved differently, the next plan shows the difference, and an apply files the request again until you adjust the configuration. Keys added by the server that are not listed here are ignored; a key you remove from the configuration is no longer managed and keeps its value (set it to 0 to give it back)."},
+			"termination_date": schema.StringAttribute{Optional: true, Computed: true, Validators: []validator.String{stringvalidator.RegexMatches(dateRE, "must be a date of the form YYYY-MM-DD, e.g. 2027-03-31")}, Description: "End date of the project as a date (YYYY-MM-DD, without a time of day; this is how the server stores it). If not set, the latest possible end of the budget applies. A change is a change request and may wait for approval; while it waits, the state shows the requested date. After a rejection the next plan shows the difference, and an apply files the request again.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"members": schema.ListNestedAttribute{Optional: true, Computed: true, Description: "Personen und Gruppen mit Zugriff auf das Projekt. Ohne Angabe bleiben die Mitglieder unverändert; eine leere Liste entfernt alle.",
+			"members": schema.ListNestedAttribute{Optional: true, Computed: true, Description: "People and groups with access to the project. If not set, the members stay unchanged; an empty list removes all.",
 				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"token": schema.StringAttribute{Required: true, Description: "user:<E-Mail> oder group:<Name>."},
-					"role":  schema.StringAttribute{Required: true, Description: "member oder reader."},
+					"token": schema.StringAttribute{Required: true, Description: "user:<email> or group:<name>."},
+					"role":  schema.StringAttribute{Required: true, Description: "member or reader."},
 				}},
 			},
-			"reason":          schema.StringAttribute{Optional: true, Description: "Begründung des Antrags; sie wird beim Anlegen und bei Änderungsanträgen mitgeschickt und nicht aus dem Portal zurückgelesen."},
-			"wait_for_active": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "Beim Anlegen warten, bis das Projekt genehmigt und in OpenStack eingerichtet ist. Standard true."},
+			"reason":          schema.StringAttribute{Optional: true, Description: "Reason for the request; it is sent on create and with change requests and is not read back from the portal."},
+			"wait_for_active": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "On create, wait until the project has been approved and set up in OpenStack. Default true."},
 			"wait_timeout": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultWaitTimeout), Validators: []validator.String{durationValidator{}},
-				Description: "Wie lange beim Anlegen auf die Genehmigung gewartet wird, z. B. 10m. Danach endet der Lauf mit einer Warnung, nicht mit einem Fehler; das Projekt bleibt als Antrag (status = pending) im State, ein weiterer Lauf stellt keinen zweiten Antrag. Abhängige Ressourcen sehen dann keystone_project_id = \"\" und müssen damit umgehen können, z. B. mit einer precondition. Wurde der Antrag abgelehnt, entfernt der nächste Refresh das Projekt aus dem State, und der nächste Lauf stellt den Antrag erneut (die Verwaltenden werden wieder benachrichtigt)."},
-			"status": schema.StringAttribute{Computed: true, Description: "Status im Self-Service, z. B. pending (wartet auf Genehmigung) oder approved. Bei einer Änderung am Projekt zeigt der Plan ihn als (known after apply), weil sich der Status bis zum Apply ändern kann (etwa durch eine Genehmigung)."},
-			"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID des OpenStack-Projekts; leer, solange das Projekt nicht eingerichtet ist. Einmal gesetzt ändert sie sich nicht mehr, auch nicht bei Änderungen am Projekt; Ressourcen, die sie verwenden, werden deshalb nicht ersetzt.",
+				Description: "How long to wait for approval on create, e.g. 10m. After that the run ends with a warning, not an error; the project stays in the state as a request (status = pending), and another run does not file a second request. Dependent resources then see keystone_project_id = \"\" and must be able to cope with that, e.g. with a precondition. If the request was rejected, the next refresh removes the project from the state, and the next run files the request again (the administrators are notified again)."},
+			"status": schema.StringAttribute{Computed: true, Description: "Status in the self-service, e.g. pending (waiting for approval) or approved. When the project is changed, the plan shows it as (known after apply), because the status can change before the apply (for example through an approval)."},
+			"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID of the OpenStack project; empty until the project has been set up. Once set, it does not change any more, not even when the project is changed; resources that use it are therefore not replaced.",
 				PlanModifiers: []planmodifier.String{keepKeystoneID{}}},
 		},
 	}
@@ -140,11 +140,11 @@ func (r *projectResource) ImportState(ctx context.Context, req resource.ImportSt
 // api returns the os-mgt client or reports why there is none.
 func (r *projectResource) api(diags *diag.Diagnostics) *osmgt.ClientWithResponses {
 	if r.clients == nil || r.clients.OSMgt == nil {
-		msg := "Der Provider ist nicht konfiguriert."
+		msg := "The provider is not configured."
 		if r.clients != nil && r.clients.OSMgtErr != nil {
 			msg = r.clients.OSMgtErr.Error()
 		}
-		diags.AddError("os-mgt nicht konfiguriert", msg)
+		diags.AddError("os-mgt not configured", msg)
 		return nil
 	}
 	return r.clients.OSMgt
@@ -178,7 +178,7 @@ func known(s types.String) bool { return !s.IsNull() && !s.IsUnknown() }
 func getProject(ctx context.Context, c *osmgt.ClientWithResponses, id string) (n osmgt.ModelNode, found bool, diags diag.Diagnostics) {
 	r, err := c.GetNodeWithResponse(ctx, id)
 	if err != nil {
-		diags.AddError("os-mgt nicht erreichbar", err.Error())
+		diags.AddError("os-mgt not reachable", err.Error())
 		return n, false, diags
 	}
 	switch {
@@ -471,7 +471,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 	cr, err := c.CreateNodeWithResponse(ctx, body)
 	if err != nil {
-		resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+		resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 		return
 	}
 	if cr.JSON201 == nil {
@@ -490,7 +490,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	final, outcome, wd := waitUntilActive(ctx, c, node, timeout)
 	// The project exists from here on. Whatever ends the wait is a warning with the state kept: an error would taint the resource, and the next apply would release and delete it.
 	for _, d := range wd {
-		resp.Diagnostics.AddWarning("Warten auf das Projekt abgebrochen", d.Summary()+": "+d.Detail())
+		resp.Diagnostics.AddWarning("Waiting for the project aborted", d.Summary()+": "+d.Detail())
 	}
 	if final != nil {
 		st, dg = stateFromNode(ctx, st, *final, true)
@@ -499,11 +499,11 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 	switch outcome {
 	case waitPending:
-		resp.Diagnostics.AddWarning("Projekt wartet auf Genehmigung", fmt.Sprintf("Projekt wartet auf Genehmigung durch die Verwaltenden des Budgets %s. Der Antrag ist gestellt und im State vermerkt (status = pending); ein weiterer Lauf stellt keinen zweiten Antrag. Genehmigen die Verwaltenden, zeigt ein Refresh den neuen Status. Bis dahin ist keystone_project_id leer. Wartezeit: %s.", budgetName(ctx, c, plan.ParentID.ValueString()), st.WaitTimeout.ValueString()))
+		resp.Diagnostics.AddWarning("Project waiting for approval", fmt.Sprintf("Project is waiting for approval by the administrators of budget %s. The request has been filed and recorded in the state (status = pending); another run does not file a second request. Once the administrators approve it, a refresh shows the new status. Until then keystone_project_id is empty. Wait time: %s.", budgetName(ctx, c, plan.ParentID.ValueString()), st.WaitTimeout.ValueString()))
 	case waitNoBinding:
-		resp.Diagnostics.AddWarning("OpenStack-Projekt noch nicht eingerichtet", fmt.Sprintf("Das Projekt ist genehmigt, aber nach %s noch nicht in OpenStack eingerichtet (keystone_project_id ist leer). Ein weiterer Lauf oder Refresh übernimmt die ID, sobald sie vorliegt.", st.WaitTimeout.ValueString()))
+		resp.Diagnostics.AddWarning("OpenStack project not yet set up", fmt.Sprintf("The project is approved, but after %s it has still not been set up in OpenStack (keystone_project_id is empty). Another run or refresh picks up the ID once it is available.", st.WaitTimeout.ValueString()))
 	case waitRejected:
-		resp.Diagnostics.AddError("Projektantrag abgelehnt", "Die Verwaltenden des Budgets haben den Antrag abgelehnt oder das Projekt wurde beendet.")
+		resp.Diagnostics.AddError("Project request rejected", "The budget's administrators rejected the request or the project was terminated.")
 		resp.State.RemoveResource(ctx)
 	}
 }
@@ -571,7 +571,7 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 		found = false
 	}
 	if found && (n.Kind == nil || *n.Kind != osmgt.ModelNodeKindProject) {
-		resp.Diagnostics.AddError("Kein Projekt", fmt.Sprintf("Der Knoten %q ist kein Projekt.", state.ID.ValueString()))
+		resp.Diagnostics.AddError("Not a project", fmt.Sprintf("The node %q is not a project.", state.ID.ValueString()))
 		return
 	}
 	if !found {
@@ -599,7 +599,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	if !plan.Name.Equal(state.Name) {
 		ur, err := c.UpdateNodeWithResponse(ctx, id, osmgt.TreeUpdateNodeRequest{Name: ptr(plan.Name.ValueString())})
 		if err != nil {
-			resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+			resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 			return
 		}
 		if ur.JSON200 == nil {
@@ -661,7 +661,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		}
 		cr, err := c.RequestNodeChangeWithResponse(ctx, id, change)
 		if err != nil {
-			resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+			resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 			return
 		}
 		if cr.JSON200 == nil {
@@ -676,11 +676,11 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	if !found {
-		resp.Diagnostics.AddError("Projekt nicht mehr vorhanden", fmt.Sprintf("Das Projekt %q wurde nach der Änderung nicht mehr gefunden.", id))
+		resp.Diagnostics.AddError("Project no longer exists", fmt.Sprintf("The project %q was no longer found after the change.", id))
 		return
 	}
 	if changed && changePending(n) {
-		resp.Diagnostics.AddWarning("Änderung wartet auf Genehmigung", fmt.Sprintf("Die Änderung am Projekt %q ist beantragt und wartet auf Genehmigung durch die Verwaltenden des Budgets %s. Bis dahin gelten die bisherigen Werte; State und Plan führen die beantragten Werte, ein weiterer Lauf mit unveränderter Konfiguration stellt keinen neuen Antrag.", plan.Name.ValueString(), budgetName(ctx, c, plan.ParentID.ValueString())))
+		resp.Diagnostics.AddWarning("Change waiting for approval", fmt.Sprintf("The change to project %q has been requested and is waiting for approval by the administrators of budget %s. Until then the previous values apply; state and plan carry the requested values, and another run with unchanged configuration does not file a new request.", plan.Name.ValueString(), budgetName(ctx, c, plan.ParentID.ValueString())))
 	}
 	st, dg := stateFromNode(ctx, plan, n, true)
 	resp.Diagnostics.Append(dg...)
@@ -713,7 +713,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 				}
 				rr, err := c.ReleaseNodeWithResponse(ctx, *a.Id, osmgt.TreeReleaseNodeRequest{})
 				if err != nil {
-					resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+					resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 					return
 				}
 				if rr.StatusCode() != 200 && rr.StatusCode() != 404 {
@@ -724,7 +724,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 			}
 		}
 		if withdrawn == 0 {
-			resp.Diagnostics.AddError("Antrag nicht gefunden", fmt.Sprintf("Das Projekt %q wartet auf Genehmigung, hat aber keine offene Zuteilung, die sich zurückziehen ließe. Es wurde nichts gelöscht; zieh den Antrag im Portal zurück.", id))
+			resp.Diagnostics.AddError("Request not found", fmt.Sprintf("The project %q is waiting for approval but has no open allocation that could be withdrawn. Nothing was deleted; withdraw the request in the portal.", id))
 			return
 		}
 		// Approved while the withdrawal ran: the project exists now, and destroying it was asked for.
@@ -741,18 +741,18 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	rr, err := c.ReleaseNodeWithResponse(ctx, id, osmgt.TreeReleaseNodeRequest{Delete: ptr(true)})
 	if err != nil {
-		resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+		resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 		return
 	}
 	if rr.StatusCode() == 409 {
 		// Where deleting for good is switched off, the server refuses delete with 409; a plain release still ends the project (its resources are returned and deprovisioned, the node stays as released). If the 409 had another cause (the project left approved meanwhile), the plain release is refused as well and that answer is reported.
 		plain, err := c.ReleaseNodeWithResponse(ctx, id, osmgt.TreeReleaseNodeRequest{})
 		if err != nil {
-			resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+			resp.Diagnostics.AddError("os-mgt not reachable", err.Error())
 			return
 		}
 		if plain.StatusCode() == 200 {
-			resp.Diagnostics.AddWarning("Projekt freigegeben, nicht gelöscht", fmt.Sprintf("Diese DHBW-Cloud-Instanz erlaubt kein endgültiges Löschen von Projekten. Das Projekt %q wurde deshalb nur freigegeben: Seine Ressourcen gehen an das Budget zurück und es wird in OpenStack abgebaut, im Portal bleibt es als freigegeben sichtbar. Antwort auf das Löschen: %s", id, APIError("os-mgt", rr.StatusCode(), rr.Body).Detail()))
+			resp.Diagnostics.AddWarning("Project released, not deleted", fmt.Sprintf("This DHBW Cloud instance does not allow permanent deletion of projects. The project %q was therefore only released: its resources go back to the budget and it is torn down in OpenStack, but it remains visible in the portal as released. Response to the delete: %s", id, APIError("os-mgt", rr.StatusCode(), rr.Body).Detail()))
 			return
 		}
 		rr = plain

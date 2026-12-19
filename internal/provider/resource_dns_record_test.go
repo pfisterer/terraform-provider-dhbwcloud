@@ -103,7 +103,7 @@ func TestRecordReadOnlyTokenGivesClearMessage(t *testing.T) {
 	f, h := newRecordFake(t)
 	f.readOnly = true
 	_, ds := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
-	if !hasError(ds) || !strings.Contains(diagText(ds), "API-Token ist nur lesend") {
+	if !hasError(ds) || !strings.Contains(diagText(ds), "API token is read-only") {
 		t.Fatalf("want read-only message, got %q", diagText(ds))
 	}
 	if strings.Contains(f.callList(), "records/create") {
@@ -272,7 +272,7 @@ func TestRecordDestroyWarnsWhenListFails(t *testing.T) {
 	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
 	f.listFails = true
 	ds := h.destroy(st)
-	if hasError(ds) || !strings.Contains(warnText(ds), "nicht geprüft") {
+	if hasError(ds) || !strings.Contains(warnText(ds), "not checked") {
 		t.Fatalf("want a warning that other values were not checked, got %s", diagText(ds))
 	}
 	if !strings.Contains(f.callList(), "records/delete") {
@@ -307,7 +307,7 @@ func TestRecordWrongTokenKeepsStateAndNeverSkipsDelete(t *testing.T) {
 			if ds := h.destroy(st); !hasError(ds) {
 				t.Fatalf("destroy must fail instead of pretending the record is deleted: %s", diagText(ds))
 			}
-			if _, ds := h.apply(h.null(), recCfg("web", "A", "192.0.2.11")); !hasError(ds) || strings.Contains(diagText(ds), "gehört dir nicht") {
+			if _, ds := h.apply(h.null(), recCfg("web", "A", "192.0.2.11")); !hasError(ds) || strings.Contains(diagText(ds), "does not belong to you") {
 				t.Fatalf("create: want the API's own error, got %s", diagText(ds))
 			}
 		})
@@ -322,7 +322,7 @@ func TestRecordDestroySkipsTheDeleteWhenTheOwnValueIsGone(t *testing.T) {
 	f.records = []fakeRecord{{"www.lab.example.org.", "A", "192.0.2.77", 300}}
 	f.mu.Unlock()
 	ds := h.destroy(st)
-	if hasError(ds) || !strings.Contains(warnText(ds), "nicht mehr") || !strings.Contains(warnText(ds), "192.0.2.77") {
+	if hasError(ds) || !strings.Contains(warnText(ds), "no longer") || !strings.Contains(warnText(ds), "192.0.2.77") {
 		t.Fatalf("want a warning naming the value that stays, got %s", diagText(ds))
 	}
 	if strings.Contains(f.callList(), "records/delete") {

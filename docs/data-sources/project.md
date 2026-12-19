@@ -3,19 +3,19 @@
 page_title: "dhbwcloud_project Data Source - dhbwcloud"
 subcategory: ""
 description: |-
-  Ein Projekt aus dem Self-Service, gefunden über die ID oder den Namen unter den Projekten, die der API-Token sieht. Genau eines von id und name ist anzugeben.
+  A project from the self-service, found by ID or by name among the projects the API token can see. Exactly one of id and name must be set.
 ---
 
 # dhbwcloud_project (Data Source)
 
-Ein Projekt aus dem Self-Service, gefunden über die ID oder den Namen unter den Projekten, die der API-Token sieht. Genau eines von id und name ist anzugeben.
+A project from the self-service, found by ID or by name among the projects the API token can see. Exactly one of id and name must be set.
 
 ## Example Usage
 
 ```terraform
-# Sucht ein Projekt über den Namen (unter den Projekten, die das API-Token sieht) oder über die ID; genau eins von beiden. keystone_project_id ist leer, bis das Projekt in OpenStack eingerichtet ist.
+# Looks up a project by name (among the projects the API token can see) or by ID; exactly one of the two. keystone_project_id is empty until the project has been set up in OpenStack.
 data "dhbwcloud_project" "lab" {
-  name = "Praktikum Cloud Computing"
+  name = "Cloud Computing Lab Course"
 }
 
 output "openstack_project_id" {
@@ -28,14 +28,14 @@ output "openstack_project_id" {
 
 ### Optional
 
-- `id` (String) Knoten-ID des Projekts im Self-Service.
-- `name` (String) Name des Projekts; muss unter den sichtbaren Projekten eindeutig sein.
+- `id` (String) Node ID of the project in the self-service.
+- `name` (String) Name of the project; must be unique among the visible projects.
 
 ### Read-Only
 
-- `budget_ids` (List of String) IDs der Budgets, die das Projekt finanzieren.
-- `keystone_project_id` (String) ID des OpenStack-Projekts; leer, solange das Projekt noch nicht eingerichtet ist.
-- `limits` (Map of Number) Zugeteilte Ressourcen (Ressource zu Menge), z. B. cores, ram (GB) und storage (GB); die Schlüssel sind die IDs der Ressourcen im Portal.
-- `owner` (String) Eigentümer des Projekts.
-- `status` (String) Status im Self-Service, z. B. pending, approved, change_pending, released.
-- `termination_date` (String) Enddatum des Projekts.
+- `budget_ids` (List of String) IDs of the budgets that fund the project.
+- `keystone_project_id` (String) ID of the OpenStack project; empty until the project has been set up.
+- `limits` (Map of Number) Allocated resources (resource to amount), e.g. cores, ram (GB) and storage (GB); the keys are the resource IDs in the portal.
+- `owner` (String) Owner of the project.
+- `status` (String) Status in the self-service, e.g. pending, approved, change_pending, released.
+- `termination_date` (String) End date of the project.

@@ -41,14 +41,14 @@ func NewClients(cfg ResolvedConfig) *Clients {
 		file = defaultCredentials
 	}
 	if cfg.OSMgtToken == "" {
-		c.OSMgtErr = fmt.Errorf("Für os-mgt ist kein API-Token konfiguriert. Setze das Attribut os_mgt_token, die Umgebungsvariable DHBW_CLOUD_OS_MGT_TOKEN oder trage das Token unter os_mgt in die Zugangsdatei %s ein.", file)
+		c.OSMgtErr = fmt.Errorf("No API token is configured for os-mgt. Set the attribute os_mgt_token or the environment variable DHBW_CLOUD_OS_MGT_TOKEN, or add the token under os_mgt in the credentials file %s.", file)
 	} else if cl, err := osmgt.NewClientWithResponses(cfg.OSMgtURL, osmgt.WithHTTPClient(&http.Client{Timeout: httpTimeout}), osmgt.WithRequestEditorFn(bearer(cfg.OSMgtToken))); err != nil {
 		c.OSMgtErr = err
 	} else {
 		c.OSMgt = cl
 	}
 	if cfg.DNSToken == "" {
-		c.DNSErr = fmt.Errorf("Für DNS ist kein API-Token konfiguriert. Setze das Attribut dns_token, die Umgebungsvariable DHBW_CLOUD_DNS_TOKEN oder trage das Token unter dns in die Zugangsdatei %s ein.", file)
+		c.DNSErr = fmt.Errorf("No API token is configured for DNS. Set the attribute dns_token or the environment variable DHBW_CLOUD_DNS_TOKEN, or add the token under dns in the credentials file %s.", file)
 	} else if cl, err := dynz.NewClientWithResponses(cfg.DNSURL, dynz.WithHTTPClient(&http.Client{Timeout: httpTimeout}), dynz.WithRequestEditorFn(bearer(cfg.DNSToken))); err != nil {
 		c.DNSErr = err
 	} else {
@@ -84,12 +84,12 @@ func (p *dhbwCloudProvider) Metadata(_ context.Context, _ provider.MetadataReque
 
 func (p *dhbwCloudProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Provider für den Self-Service der DHBW Cloud: OpenStack-Zugangsdaten, Projekte und DNS.",
+		Description: "Provider for the DHBW Cloud self-service: OpenStack credentials, projects and DNS.",
 		Attributes: map[string]schema.Attribute{
-			"os_mgt_url":   schema.StringAttribute{Optional: true, Description: "URL der os-mgt-API. Standard https://os-mgt-api.apps.dhbw.cloud, Umgebungsvariable DHBW_CLOUD_OS_MGT_URL."},
-			"os_mgt_token": schema.StringAttribute{Optional: true, Sensitive: true, Description: "API-Token der os-mgt-API. Umgebungsvariable DHBW_CLOUD_OS_MGT_TOKEN oder Zugangsdatei."},
-			"dns_url":      schema.StringAttribute{Optional: true, Description: "URL der DNS-API. Standard https://dyndnsapi.dhbw.cloud, Umgebungsvariable DHBW_CLOUD_DNS_URL."},
-			"dns_token":    schema.StringAttribute{Optional: true, Sensitive: true, Description: "API-Token der DNS-API. Umgebungsvariable DHBW_CLOUD_DNS_TOKEN oder Zugangsdatei."},
+			"os_mgt_url":   schema.StringAttribute{Optional: true, Description: "URL of the os-mgt API. Default https://os-mgt-api.apps.dhbw.cloud, environment variable DHBW_CLOUD_OS_MGT_URL."},
+			"os_mgt_token": schema.StringAttribute{Optional: true, Sensitive: true, Description: "API token of the os-mgt API. Environment variable DHBW_CLOUD_OS_MGT_TOKEN or credentials file."},
+			"dns_url":      schema.StringAttribute{Optional: true, Description: "URL of the DNS API. Default https://dyndnsapi.dhbw.cloud, environment variable DHBW_CLOUD_DNS_URL."},
+			"dns_token":    schema.StringAttribute{Optional: true, Sensitive: true, Description: "API token of the DNS API. Environment variable DHBW_CLOUD_DNS_TOKEN or credentials file."},
 		},
 	}
 }
@@ -102,7 +102,7 @@ func (p *dhbwCloudProvider) Configure(ctx context.Context, req provider.Configur
 	}
 	cfg, err := LoadConfig(model, os.Getenv, os.ReadFile)
 	if err != nil {
-		resp.Diagnostics.AddError("Zugangsdaten konnten nicht geladen werden", err.Error())
+		resp.Diagnostics.AddError("Credentials could not be loaded", err.Error())
 		return
 	}
 	clients := NewClients(cfg)

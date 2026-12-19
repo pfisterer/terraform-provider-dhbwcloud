@@ -1,27 +1,27 @@
 # terraform-provider-dhbwcloud
 
-OpenTofu-/Terraform-Provider für den Self-Service der DHBW Cloud: OpenStack-Zugangsdaten, Projekte und DNS (Zonen und Einträge). Provider-Adresse: `registry.opentofu.org/pfisterer/dhbwcloud`, Ressourcentypen mit Präfix `dhbwcloud_`.
+OpenTofu/Terraform provider for the DHBW Cloud self-service: OpenStack credentials, projects and DNS (zones and records). Provider address: `registry.opentofu.org/pfisterer/dhbwcloud`, resource types prefixed with `dhbwcloud_`.
 
-Mindestversionen: OpenTofu 1.11 bzw. Terraform 1.10 (der Provider nutzt ephemeral resources, Protokoll 6).
+Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6).
 
-## Konfiguration
+## Configuration
 
-Jeder Wert wird in dieser Reihenfolge gesucht: Attribut im `provider`-Block, Umgebungsvariable, Zugangsdatei.
+Each value is looked up in this order: attribute in the `provider` block, environment variable, credentials file.
 
-| Attribut | Umgebungsvariable | Standard |
+| Attribute | Environment variable | Default |
 | --- | --- | --- |
 | `os_mgt_url` | `DHBW_CLOUD_OS_MGT_URL` | `https://os-mgt-api.apps.dhbw.cloud` |
-| `os_mgt_token` (sensitiv) | `DHBW_CLOUD_OS_MGT_TOKEN` | |
+| `os_mgt_token` (sensitive) | `DHBW_CLOUD_OS_MGT_TOKEN` | |
 | `dns_url` | `DHBW_CLOUD_DNS_URL` | `https://dyndnsapi.dhbw.cloud` |
-| `dns_token` (sensitiv) | `DHBW_CLOUD_DNS_TOKEN` | |
+| `dns_token` (sensitive) | `DHBW_CLOUD_DNS_TOKEN` | |
 
-Die Zugangsdatei ist `~/.config/dhbw-cloud/credentials.json` oder die Datei aus `DHBW_CLOUD_CREDENTIALS_FILE`:
+The credentials file is `~/.config/dhbw-cloud/credentials.json` or the file named by `DHBW_CLOUD_CREDENTIALS_FILE`:
 
 ```json
 {"os_mgt": {"url": "https://os-mgt-api.apps.dhbw.cloud", "token": "os_mgt_..."}, "dns": {"url": "https://dyndnsapi.dhbw.cloud", "token": "dynz_token_..."}}
 ```
 
-Fehlt eine Datei, ist das kein Fehler; ein fehlendes Token stört erst, wenn eine Ressource des jeweiligen Dienstes benutzt wird.
+A missing file is not an error; a missing token only matters once a resource of the respective service is used.
 
 ```hcl
 terraform {
@@ -35,29 +35,29 @@ terraform {
 provider "dhbwcloud" {}
 ```
 
-## OpenStack-Zugangsdaten (ephemeral)
+## OpenStack credentials (ephemeral)
 
-`dhbwcloud_openstack_credentials` erzeugt zu Beginn eines Laufs eine kurzlebige Application Credential für ein Projekt und löscht sie am Ende; sie landet weder in State noch in Plan und erscheint nicht in der Projekthistorie (sonst würde jeder `plan` und `apply` zwei Einträge schreiben). Die Werte sind für den `provider "openstack"`-Block gedacht (siehe `examples/ephemeral-resources/`). Dafür muss die Administration der DHBW-Cloud-Instanz OpenStack-Zugangsdaten eingeschaltet haben (os-mgt mit `OPENSTACK_TWINS_ENABLED`); sonst bricht das Öffnen mit einer verständlichen Meldung ab.
+`dhbwcloud_openstack_credentials` creates a short-lived application credential for a project at the start of a run and deletes it at the end; it ends up in neither state nor plan and does not appear in the project history (otherwise every `plan` and `apply` would write two entries). The values are meant for the `provider "openstack"` block (see `examples/ephemeral-resources/`). This requires the administration of the DHBW Cloud instance to have enabled OpenStack credentials (os-mgt with `OPENSTACK_TWINS_ENABLED`); otherwise opening fails with an understandable message.
 
-Projekte (`dhbwcloud_project`) und die Infrastruktur darin gehören in getrennte Stacks: Die Zugangsdaten gibt es erst, wenn das Projekt genehmigt und in OpenStack eingerichtet ist, und der openstack-Provider braucht sie schon beim Planen.
+Projects (`dhbwcloud_project`) and the infrastructure in them belong in separate stacks: the credentials only exist once the project has been approved and set up in OpenStack, and the openstack provider needs them already when planning.
 
-Scheitert ein Lauf (etwa ein fehlgeschlagenes `tofu apply`), ruft OpenTofu das Löschen am Ende nicht auf. Die Zugangsdaten bleiben dann bis zu ihrem Ablauf (`ttl_hours`, Standard 2 Stunden) gültig. Beim nächsten Lauf löscht der Provider abgelaufene eigene Zugangsdaten, deren Name mit dem konfigurierten `name` und dem Suffix ` #` des Servers beginnt; noch gültige bleiben unberührt, damit parallele Läufe sich nicht stören. Eine kurze `ttl_hours` hält das Fenster klein.
+If a run fails (for example a failed `tofu apply`), OpenTofu does not call the delete at the end. The credentials then stay valid until they expire (`ttl_hours`, default 2 hours). During the next run the provider deletes expired credentials of its own whose name begins with the configured `name` and the server's suffix ` #`; credentials that are still valid are left untouched so that parallel runs do not disturb each other. A short `ttl_hours` keeps the window small.
 
-## Beispiele
+## Examples
 
-`examples/full/` enthält zwei getrennte Stacks: `projekte/` beantragt ein Projekt mit `dhbwcloud_project`, `infra/` holt ephemeral OpenStack-Zugangsdaten und legt damit eine `openstack_compute_instance_v2` an. Die Referenz je Ressource steht unter `docs/`.
+`examples/full/` contains two separate stacks: `projects/` requests a project with `dhbwcloud_project`, `infra/` fetches ephemeral OpenStack credentials and uses them to create an `openstack_compute_instance_v2`. The reference for each resource is under `docs/`.
 
-## Entwicklung
+## Development
 
 ```sh
-make build          # baut den Provider
-make test           # Unit-Tests
-make testacc        # Acceptance-Tests (TF_ACC=1)
-make install-local  # go install, Binary landet in ~/go/bin
-make docs           # erzeugt docs/ neu (tfplugindocs aus templates/ und examples/); CI prüft, dass es keinen Diff gibt
+make build          # builds the provider
+make test           # unit tests
+make testacc        # acceptance tests (TF_ACC=1)
+make install-local  # go install, the binary ends up in ~/go/bin
+make docs           # regenerates docs/ (tfplugindocs from templates/ and examples/); CI checks that there is no diff
 ```
 
-Zum Ausprobieren ohne Registry trägst du in `~/.tofurc` (bzw. `~/.terraformrc`) einen `dev_overrides`-Block ein, der auf das Verzeichnis mit dem gebauten Binary zeigt (`go env GOBIN`, sonst `~/go/bin`):
+To try the provider without the registry, add a `dev_overrides` block to `~/.tofurc` (or `~/.terraformrc`) that points to the directory with the built binary (`go env GOBIN`, otherwise `~/go/bin`):
 
 ```hcl
 provider_installation {
@@ -68,12 +68,12 @@ provider_installation {
 }
 ```
 
-Mit `dev_overrides` entfällt `tofu init` für diesen Provider; OpenTofu warnt dann, dass Overrides aktiv sind.
+With `dev_overrides`, `tofu init` is not needed for this provider; OpenTofu then warns that overrides are active.
 
 ## Release
 
-Ein Tag `v*` startet `.github/workflows/release.yml`: goreleaser baut linux/darwin/windows für amd64 und arm64, erzeugt `SHA256SUMS` und signiert es mit GPG (Secrets `GPG_PRIVATE_KEY` und `PASSPHRASE`). Der öffentliche Schlüssel wird bei der Registry hinterlegt.
+A tag `v*` starts `.github/workflows/release.yml`: goreleaser builds linux/darwin/windows for amd64 and arm64, creates `SHA256SUMS` and signs it with GPG (secrets `GPG_PRIVATE_KEY` and `PASSPHRASE`). The public key is registered with the registry.
 
-## Lizenz
+## License
 
-MPL-2.0, siehe `LICENSE`.
+MPL-2.0, see `LICENSE`.

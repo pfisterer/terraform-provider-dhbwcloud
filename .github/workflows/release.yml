@@ -1,4 +1,4 @@
-# Baut und signiert ein Release, wenn ein Tag v* gepusht wird. Secrets: GPG_PRIVATE_KEY (ASCII-armored) und PASSPHRASE.
+# Builds and signs a release when a tag v* is pushed. Secrets: GPG_PRIVATE_KEY (ASCII-armored) and PASSPHRASE.
 name: release
 
 on:

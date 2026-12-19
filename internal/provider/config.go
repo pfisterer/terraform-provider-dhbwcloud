@@ -51,11 +51,11 @@ func LoadConfig(attrs ProviderModel, env func(string) string, readFile func(stri
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &file); err != nil {
-			return ResolvedConfig{}, fmt.Errorf("Die Zugangsdatei %s ist kein gültiges JSON: %w", path, err)
+			return ResolvedConfig{}, fmt.Errorf("The credentials file %s is not valid JSON: %w", path, err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
 	default:
-		return ResolvedConfig{}, fmt.Errorf("Die Zugangsdatei %s kann nicht gelesen werden: %w", path, err)
+		return ResolvedConfig{}, fmt.Errorf("The credentials file %s cannot be read: %w", path, err)
 	}
 
 	pick := func(attr types.String, envName, fromFile, def string) string {
