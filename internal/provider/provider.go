@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"sync"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
@@ -21,6 +22,11 @@ type Clients struct {
 	DNS      *dynz.ClientWithResponses
 	OSMgtErr error
 	DNSErr   error
+
+	// osCfg caches /v1/config of the os-mgt API: it is read at most once per provider instance, guarded for ephemeral resources that open in parallel.
+	osCfgMu   sync.Mutex
+	osCfgDone bool
+	osCfg     *osmgt.WebserverConfigResponse
 }
 
 // NewClients builds the API clients of cfg; each authenticates with Authorization: Bearer.
@@ -102,5 +108,5 @@ func (p *dhbwCloudProvider) Resources(context.Context) []func() resource.Resourc
 func (p *dhbwCloudProvider) DataSources(context.Context) []func() datasource.DataSource { return nil }
 
 func (p *dhbwCloudProvider) EphemeralResources(context.Context) []func() ephemeral.EphemeralResource {
-	return nil
+	return []func() ephemeral.EphemeralResource{NewOpenStackCredentialsEphemeral}
 }

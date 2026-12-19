@@ -1,0 +1,400 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+)
+
+const cloudsYAML = "clouds:\n  demo:\n    auth:\n      auth_url: https://keystone.example/v3\n      application_credential_id: cred-1\n      application_credential_secret: 's3cret: \"quoted\"'\n    auth_type: v3applicationcredential\n"
+
+type recorded struct {
+	Method, Path string
+	Body         string
+}
+
+// fakeOSMgt answers the three endpoints the ephemeral resource uses and records every request.
+type fakeOSMgt struct {
+	*httptest.Server
+	mu           sync.Mutex
+	reqs         []recorded
+	configBody   string
+	deleteStatus int
+}
+
+func newFakeOSMgt(t *testing.T) *fakeOSMgt {
+	f := &fakeOSMgt{
+		configBody:   `{"openstackCredentials":{"maxTtlHours":24,"authUrl":"https://keystone.example/v3","region":"RegionOne"}}`,
+		deleteStatus: http.StatusNoContent,
+	}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.reqs = append(f.reqs, recorded{r.Method, r.URL.Path, string(b)})
+		cfg, del := f.configBody, f.deleteStatus
+		f.mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer os_mgt_test" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/config":
+			_, _ = w.Write([]byte(cfg))
+		case r.Method == "POST" && r.URL.Path == "/v1/openstack-credentials":
+			w.WriteHeader(http.StatusCreated)
+			out, _ := json.Marshal(map[string]any{
+				"credentials": []map[string]any{{"id": "cred-1", "name": "opentofu-abc", "node_id": "n1", "expires_at": "2026-12-19T14:00:00Z"}},
+				"clouds_yaml": cloudsYAML,
+			})
+			_, _ = w.Write(out)
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/openstack-credentials/"):
+			w.WriteHeader(del)
+			if del >= 400 {
+				_, _ = w.Write([]byte(`{"error":"Die Zugangsdaten wurden nicht gefunden.","code":"not_found"}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeOSMgt) count(method, path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.reqs {
+		if r.Method == method && r.Path == path {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeOSMgt) total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.reqs)
+}
+
+func (f *fakeOSMgt) last(method string) recorded {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.reqs) - 1; i >= 0; i-- {
+		if f.reqs[i].Method == method {
+			return f.reqs[i]
+		}
+	}
+	return recorded{}
+}
+
+type ephemeralHarness struct {
+	t   *testing.T
+	srv tfprotov6.ProviderServer
+	typ tftypes.Type
+}
+
+// newHarness configures the real provider (through env) against url and returns a protocol-level handle on the ephemeral resource.
+func newHarness(t *testing.T, url, token string) *ephemeralHarness {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DHBW_CLOUD_CREDENTIALS_FILE", "")
+	t.Setenv("DHBW_CLOUD_OS_MGT_URL", url)
+	t.Setenv("DHBW_CLOUD_OS_MGT_TOKEN", token)
+	t.Setenv("DHBW_CLOUD_DNS_TOKEN", "")
+	srv, err := providerserver.NewProtocol6WithError(New("test")())()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	sch, err := srv.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, ok := sch.EphemeralResourceSchemas["dhbwcloud_openstack_credentials"]
+	if !ok {
+		t.Fatal("ephemeral resource dhbwcloud_openstack_credentials is not registered")
+	}
+	pt := sch.Provider.ValueType()
+	cfg, err := tfprotov6.NewDynamicValue(pt, tftypes.NewValue(pt, map[string]tftypes.Value{
+		"os_mgt_url": tftypes.NewValue(tftypes.String, nil), "os_mgt_token": tftypes.NewValue(tftypes.String, nil),
+		"dns_url": tftypes.NewValue(tftypes.String, nil), "dns_token": tftypes.NewValue(tftypes.String, nil),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cr, err := srv.ConfigureProvider(ctx, &tfprotov6.ConfigureProviderRequest{Config: &cfg})
+	if err != nil || hasError(cr.Diagnostics) {
+		t.Fatalf("configure: %v %v", err, cr.Diagnostics)
+	}
+	return &ephemeralHarness{t: t, srv: srv, typ: es.ValueType()}
+}
+
+func hasError(ds []*tfprotov6.Diagnostic) bool {
+	for _, d := range ds {
+		if d.Severity == tfprotov6.DiagnosticSeverityError {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *ephemeralHarness) config(project string, ttl *int64, name *string) *tfprotov6.DynamicValue {
+	str := func(s *string) tftypes.Value {
+		if s == nil {
+			return tftypes.NewValue(tftypes.String, nil)
+		}
+		return tftypes.NewValue(tftypes.String, *s)
+	}
+	ttlV := tftypes.NewValue(tftypes.Number, nil)
+	if ttl != nil {
+		ttlV = tftypes.NewValue(tftypes.Number, *ttl)
+	}
+	dv, err := tfprotov6.NewDynamicValue(h.typ, tftypes.NewValue(h.typ, map[string]tftypes.Value{
+		"project_id": str(&project), "ttl_hours": ttlV, "name": str(name),
+		"auth_url": str(nil), "region": str(nil), "application_credential_id": str(nil),
+		"application_credential_secret": str(nil), "expires_at": str(nil),
+	}))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return &dv
+}
+
+func (h *ephemeralHarness) validate(cfg *tfprotov6.DynamicValue) []*tfprotov6.Diagnostic {
+	r, err := h.srv.ValidateEphemeralResourceConfig(context.Background(), &tfprotov6.ValidateEphemeralResourceConfigRequest{TypeName: "dhbwcloud_openstack_credentials", Config: cfg})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r.Diagnostics
+}
+
+func (h *ephemeralHarness) open(cfg *tfprotov6.DynamicValue) *tfprotov6.OpenEphemeralResourceResponse {
+	r, err := h.srv.OpenEphemeralResource(context.Background(), &tfprotov6.OpenEphemeralResourceRequest{TypeName: "dhbwcloud_openstack_credentials", Config: cfg})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r
+}
+
+func (h *ephemeralHarness) close(private []byte) []*tfprotov6.Diagnostic {
+	r, err := h.srv.CloseEphemeralResource(context.Background(), &tfprotov6.CloseEphemeralResourceRequest{TypeName: "dhbwcloud_openstack_credentials", Private: private})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r.Diagnostics
+}
+
+func (h *ephemeralHarness) result(r *tfprotov6.OpenEphemeralResourceResponse) map[string]tftypes.Value {
+	v, err := r.Result.Unmarshal(h.typ)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	m := map[string]tftypes.Value{}
+	if err := v.As(&m); err != nil {
+		h.t.Fatal(err)
+	}
+	return m
+}
+
+func str(t *testing.T, v tftypes.Value) string {
+	var s string
+	if err := v.As(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestEphemeralOpenSendsDefaultsAndReturnsCredential(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("node-1", nil, nil))
+	if hasError(r.Diagnostics) {
+		t.Fatalf("diagnostics: %v", r.Diagnostics)
+	}
+	var body struct {
+		NodeIDs        []string `json:"node_ids"`
+		Name           string   `json:"name"`
+		ExpiresInHours *int     `json:"expires_in_hours"`
+	}
+	if err := json.Unmarshal([]byte(f.last("POST").Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.NodeIDs) != 1 || body.NodeIDs[0] != "node-1" || body.Name != "opentofu" || body.ExpiresInHours == nil || *body.ExpiresInHours != 2 {
+		t.Errorf("request body = %+v", body)
+	}
+	m := h.result(r)
+	for k, want := range map[string]string{
+		"auth_url": "https://keystone.example/v3", "region": "RegionOne", "application_credential_id": "cred-1",
+		"application_credential_secret": `s3cret: "quoted"`, "expires_at": "2026-12-19T14:00:00Z",
+	} {
+		if got := str(t, m[k]); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if len(r.Private) == 0 {
+		t.Error("no private data for Close")
+	}
+}
+
+func TestEphemeralSecretIsSensitiveInSchema(t *testing.T) {
+	srv, _ := providerserver.NewProtocol6WithError(New("test")())()
+	sch, err := srv.GetProviderSchema(context.Background(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := map[string]*tfprotov6.SchemaAttribute{}
+	for _, a := range sch.EphemeralResourceSchemas["dhbwcloud_openstack_credentials"].Block.Attributes {
+		attrs[a.Name] = a
+	}
+	for n, a := range attrs {
+		if got, want := a.Sensitive, n == "application_credential_secret"; got != want {
+			t.Errorf("%s sensitive = %v", n, got)
+		}
+	}
+	if !attrs["project_id"].Required {
+		t.Error("project_id must be required")
+	}
+	for _, n := range []string{"ttl_hours", "name"} {
+		if !attrs[n].Optional {
+			t.Errorf("%s must be optional", n)
+		}
+	}
+	for _, n := range []string{"auth_url", "region", "application_credential_id", "application_credential_secret", "expires_at"} {
+		if !attrs[n].Computed {
+			t.Errorf("%s must be computed", n)
+		}
+	}
+}
+
+func TestEphemeralCustomTTLAndName(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	ttl, name := int64(6), "ci"
+	if r := h.open(h.config("n", &ttl, &name)); hasError(r.Diagnostics) {
+		t.Fatal(r.Diagnostics)
+	}
+	b := f.last("POST").Body
+	if !strings.Contains(b, `"expires_in_hours":6`) || !strings.Contains(b, `"name":"ci"`) {
+		t.Errorf("body = %s", b)
+	}
+}
+
+func TestEphemeralCloseDeletesExactlyThatID(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	if ds := h.close(r.Private); len(ds) != 0 {
+		t.Errorf("diagnostics: %v", ds)
+	}
+	if f.count("DELETE", "/v1/openstack-credentials/cred-1") != 1 {
+		t.Errorf("requests: %+v", f.reqs)
+	}
+}
+
+func TestEphemeralCloseNotFoundIsWarning(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	f.mu.Lock()
+	f.deleteStatus = http.StatusNotFound
+	f.mu.Unlock()
+	ds := h.close(r.Private)
+	if len(ds) == 0 || hasError(ds) || ds[0].Severity != tfprotov6.DiagnosticSeverityWarning {
+		t.Errorf("diagnostics: %v", ds)
+	}
+}
+
+func TestEphemeralCloseNetworkErrorIsWarning(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	f.Close()
+	ds := h.close(r.Private)
+	if len(ds) == 0 || hasError(ds) {
+		t.Errorf("diagnostics: %v", ds)
+	}
+}
+
+func TestEphemeralTTLOutOfRangeFailsValidationBeforeAnyCall(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	for _, v := range []int64{0, -1, 25} {
+		v := v
+		if !hasError(h.validate(h.config("n", &v, nil))) {
+			t.Errorf("ttl_hours = %d passed validation", v)
+		}
+	}
+	for _, v := range []int64{1, 24} {
+		v := v
+		if hasError(h.validate(h.config("n", &v, nil))) {
+			t.Errorf("ttl_hours = %d rejected", v)
+		}
+	}
+	if f.total() != 0 {
+		t.Errorf("API was called: %+v", f.reqs)
+	}
+}
+
+func TestEphemeralConfigReadOncePerProvider(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if r := h.open(h.config("n", nil, nil)); hasError(r.Diagnostics) {
+				t.Error(r.Diagnostics)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := f.count("GET", "/v1/config"); n != 1 {
+		t.Errorf("/v1/config read %d times", n)
+	}
+	if n := f.count("POST", "/v1/openstack-credentials"); n != 5 {
+		t.Errorf("created %d credentials", n)
+	}
+}
+
+func TestEphemeralFeatureNotEnabled(t *testing.T) {
+	f := newFakeOSMgt(t)
+	f.configBody = `{}`
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Detail+r.Diagnostics[0].Summary, "nicht aktiviert") {
+		t.Errorf("diagnostics: %v", r.Diagnostics)
+	}
+	if f.count("POST", "/v1/openstack-credentials") != 0 {
+		t.Error("credential was requested")
+	}
+}
+
+func TestEphemeralMissingToken(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "")
+	r := h.open(h.config("n", nil, nil))
+	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Detail, "os_mgt_token") {
+		t.Errorf("diagnostics: %v", r.Diagnostics)
+	}
+}
+
+func TestEphemeralCreateErrorsAreMapped(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "wrong")
+	r := h.open(h.config("n", nil, nil))
+	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Summary, "Token ungültig") {
+		t.Errorf("diagnostics: %v", r.Diagnostics)
+	}
+}
