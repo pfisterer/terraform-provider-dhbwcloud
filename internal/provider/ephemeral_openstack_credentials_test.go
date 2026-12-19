@@ -236,11 +236,12 @@ func TestEphemeralOpenSendsDefaultsAndReturnsCredential(t *testing.T) {
 		NodeIDs        []string `json:"node_ids"`
 		Name           string   `json:"name"`
 		ExpiresInHours *int     `json:"expires_in_hours"`
+		Ephemeral      bool     `json:"ephemeral"`
 	}
 	if err := json.Unmarshal([]byte(f.last("POST").Body), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.NodeIDs) != 1 || body.NodeIDs[0] != "node-1" || body.Name != "opentofu" || body.ExpiresInHours == nil || *body.ExpiresInHours != 2 {
+	if len(body.NodeIDs) != 1 || body.NodeIDs[0] != "node-1" || body.Name != "opentofu" || body.ExpiresInHours == nil || *body.ExpiresInHours != 2 || !body.Ephemeral {
 		t.Errorf("request body = %+v", body)
 	}
 	m := h.result(r)

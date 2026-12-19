@@ -55,7 +55,7 @@ func (e *openStackCredentialsEphemeral) Metadata(_ context.Context, req ephemera
 
 func (e *openStackCredentialsEphemeral) Schema(_ context.Context, _ ephemeral.SchemaRequest, resp *ephemeral.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht (nach einem gescheiterten Lauf erst beim nächsten Lauf, siehe ttl_hours) und landen weder in State noch in Plan. Die DHBW-Cloud-Instanz muss OpenStack-Zugangsdaten anbieten; das schaltet ihre Administration ein. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.",
+		Description: "Kurzlebige OpenStack-Zugangsdaten (Application Credential) für ein Projekt. Sie werden zu Beginn des Laufs erzeugt, am Ende gelöscht (nach einem gescheiterten Lauf erst beim nächsten Lauf, siehe ttl_hours) und landen weder in State noch in Plan und erscheinen nicht in der Projekthistorie. Die DHBW-Cloud-Instanz muss OpenStack-Zugangsdaten anbieten; das schaltet ihre Administration ein. Verwendbar für die Provider-Konfiguration des openstack-Providers. Projekte und die Infrastruktur darin gehören in getrennte Stacks, denn die Zugangsdaten gibt es erst, wenn das Projekt aktiv ist.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{Required: true, Description: "ID des Projekts (Knoten-ID im Self-Service), z. B. dhbwcloud_project.x.id."},
 			"ttl_hours":  schema.Int64Attribute{Optional: true, Description: fmt.Sprintf("Laufzeit in Stunden, 1 bis 24. Standard %d. Das Löschen am Ende des Laufs ist der Normalfall; die Laufzeit ist die Absicherung, falls es scheitert. Scheitert der Lauf (etwa ein fehlgeschlagenes Apply), ruft OpenTofu das Löschen nicht auf: Die Zugangsdaten bleiben dann bis zum Ablauf gültig und werden beim nächsten Lauf mit demselben name gelöscht, sobald sie abgelaufen sind. Eine kurze Laufzeit hält dieses Fenster klein.", defaultCredentialTTLHours), Validators: []validator.Int64{int64validator.Between(1, 24)}},
@@ -136,7 +136,7 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 		return
 	}
 	nodeIDs := []string{m.ProjectID.ValueString()}
-	r, err := e.clients.OSMgt.CreateOpenStackCredentialsWithResponse(ctx, osmgt.CreateOpenStackCredentialsJSONRequestBody{NodeIds: &nodeIDs, Name: &name, ExpiresInHours: &ttl})
+	r, err := e.clients.OSMgt.CreateOpenStackCredentialsWithResponse(ctx, osmgt.CreateOpenStackCredentialsJSONRequestBody{NodeIds: &nodeIDs, Name: &name, ExpiresInHours: &ttl, Ephemeral: new(true)})
 	if err != nil {
 		resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
 		return
