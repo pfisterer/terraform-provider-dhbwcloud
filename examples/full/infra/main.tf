@@ -18,19 +18,25 @@ variable "project_id" {
   description = "Node ID of the project in the self-service (output project_id of the projects stack)."
 }
 
-variable "image_name" {
-  type    = string
-  default = "Ubuntu 24.04"
+variable "ssh_public_key" {
+  type        = string
+  description = "Public SSH key that is installed for the user ubuntu, e.g. the content of ~/.ssh/id_ed25519.pub."
+}
+
+variable "personal_zone" {
+  type        = string
+  description = "Your personal DNS zone (shown in the portal under DNS zones), e.g. alice.users.dhbw.site. The VM gets the AAAA record demo.<zone>."
 }
 
 variable "flavor_name" {
   type    = string
-  default = "m1.small"
+  default = "gp1.small"
 }
 
 variable "network_name" {
-  type    = string
-  default = "provider"
+  type        = string
+  default     = "DHBWV6"
+  description = "Shared network with public IPv6 addresses. IPv4 (DHBWv4) is only available on request."
 }
 
 ephemeral "dhbwcloud_openstack_credentials" "p" {
@@ -46,12 +52,63 @@ provider "openstack" {
   application_credential_secret = ephemeral.dhbwcloud_openstack_credentials.p.application_credential_secret
 }
 
+# The exact image name may carry a suffix, so it is looked up by a pattern.
+data "openstack_images_image_v2" "ubuntu" {
+  name_regex  = "^Ubuntu 24\\.04"
+  most_recent = true
+}
+
+resource "openstack_compute_keypair_v2" "demo" {
+  name       = "demo"
+  public_key = var.ssh_public_key
+}
+
+# The default security group already allows SSH (IPv4 and IPv6) and ICMP over IPv4. Rules for other services need ::/0 for IPv6 (0.0.0.0/0 only covers IPv4). All services are reachable from the DHBW network or VPN only.
+resource "openstack_networking_secgroup_v2" "web" {
+  name        = "web"
+  description = "HTTP and HTTPS over IPv6"
+}
+
+resource "openstack_networking_secgroup_rule_v2" "web" {
+  for_each = toset(["80", "443"])
+
+  security_group_id = openstack_networking_secgroup_v2.web.id
+  direction         = "ingress"
+  ethertype         = "IPv6"
+  protocol          = "tcp"
+  port_range_min    = tonumber(each.value)
+  port_range_max    = tonumber(each.value)
+  remote_ip_prefix  = "::/0"
+}
+
 resource "openstack_compute_instance_v2" "vm" {
-  name        = "demo"
-  image_name  = var.image_name
-  flavor_name = var.flavor_name
+  name            = "demo"
+  image_id        = data.openstack_images_image_v2.ubuntu.id
+  flavor_name     = var.flavor_name
+  key_pair        = openstack_compute_keypair_v2.demo.name
+  security_groups = ["default", openstack_networking_secgroup_v2.web.name]
 
   network {
     name = var.network_name
   }
+}
+
+# Optional third step: a name for the VM in your personal zone. The record is written with the DNS API token, the zone already exists.
+resource "dhbwcloud_dns_record" "vm" {
+  zone  = var.personal_zone
+  name  = "demo"
+  type  = "AAAA"
+  value = openstack_compute_instance_v2.vm.network[0].fixed_ip_v6
+}
+
+output "vm_ipv6" {
+  value = openstack_compute_instance_v2.vm.network[0].fixed_ip_v6
+}
+
+output "ssh_command" {
+  value = "ssh ubuntu@${openstack_compute_instance_v2.vm.network[0].fixed_ip_v6}"
+}
+
+output "vm_name" {
+  value = "demo.${var.personal_zone}"
 }

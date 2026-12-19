@@ -49,5 +49,6 @@ release:
     - glob: 'terraform-registry-manifest.json'
       name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'
 
+# The GitHub release notes come from CHANGELOG.md (goreleaser --release-notes in release.yml), not from the commit log.
 changelog:
   disable: true

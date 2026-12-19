@@ -13,9 +13,15 @@ A DNS zone in the DHBW Cloud. Which names may be created and how many zones a pe
 ## Example Usage
 
 ```terraform
-# Creates a DNS zone. The TSIG key is in the state (sensitive). tofu destroy deletes the zone with all its records.
+# Everyone has a personal zone <name>.users.dhbw.site (shown in the portal under DNS zones). The server policy lets you create sub-zones of it; other zone names are refused.
+variable "personal_zone" {
+  type        = string
+  description = "Your personal zone, e.g. alice.users.dhbw.site"
+}
+
+# Creates the sub-zone lab.<name>.users.dhbw.site. The TSIG key is in the state (sensitive). tofu destroy deletes the zone with all its records.
 resource "dhbwcloud_dns_zone" "lab" {
-  name = "lab.example.org" # lowercase, without a trailing dot
+  name = "lab.${var.personal_zone}" # lowercase, without a trailing dot
 }
 ```
 
@@ -32,3 +38,14 @@ resource "dhbwcloud_dns_zone" "lab" {
 - `tsig_algorithm` (String) Algorithm of the TSIG key, e.g. hmac-sha256.
 - `tsig_key` (String, Sensitive) TSIG key of the zone. With a read-only API token the API does not return it; the state then keeps the known value.
 - `tsig_key_name` (String) Name of the TSIG key used to write records of the zone.
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# The ID is the zone name, lowercase and without a trailing dot. The TSIG key is read from the API on the next refresh.
+tofu import dhbwcloud_dns_zone.lab lab.alice.users.dhbw.site
+```

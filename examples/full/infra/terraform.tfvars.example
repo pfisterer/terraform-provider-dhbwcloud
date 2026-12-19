@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars and fill in.
+# Output project_id of the projects stack.
+project_id = "<project-id>"
+# Your personal zone, shown in the portal under DNS zones.
+personal_zone = "alice.users.dhbw.site"
+ssh_public_key = "ssh-ed25519 AAAA... alice@example.org"

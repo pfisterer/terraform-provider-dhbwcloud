@@ -1,8 +1,58 @@
 # terraform-provider-dhbwcloud
 
-OpenTofu/Terraform provider for the DHBW Cloud self-service: OpenStack credentials, projects and DNS (zones and records). Provider address: `registry.opentofu.org/pfisterer/dhbwcloud`, resource types prefixed with `dhbwcloud_`.
+[![OpenTofu Registry](https://img.shields.io/badge/OpenTofu%20Registry-pfisterer%2Fdhbwcloud-blue)](https://search.opentofu.org/provider/pfisterer/dhbwcloud)
+[![Latest release](https://img.shields.io/github/v/release/pfisterer/terraform-provider-dhbwcloud)](https://github.com/pfisterer/terraform-provider-dhbwcloud/releases/latest)
+[![test](https://github.com/pfisterer/terraform-provider-dhbwcloud/actions/workflows/test.yml/badge.svg)](https://github.com/pfisterer/terraform-provider-dhbwcloud/actions/workflows/test.yml)
 
-Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6).
+OpenTofu/Terraform provider for the DHBW Cloud self-service: projects, OpenStack credentials and DNS (zones and records). Provider address: `registry.opentofu.org/pfisterer/dhbwcloud`, resource types prefixed with `dhbwcloud_`. The provider acts as you: it uses your personal API tokens.
+
+Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6). The services are reachable from the DHBW network or VPN only.
+
+## Quick start
+
+1. Open the portal at https://self-service.dhbw.cloud, account menu, "API & Tokens" (`/developer`). Create an OpenStack/projects token under `/cloud/tokens` (starts with `os_mgt_`) and a DNS token under `/dyndns/tokens` (starts with `dynz_token_`). The token value is shown once on creation. A read-only token can read but not create or change anything (the provider then says "API token is read-only").
+2. Store them in `~/.config/dhbw-cloud/credentials.json` and restrict the file:
+
+   ```sh
+   mkdir -p ~/.config/dhbw-cloud
+   cat > ~/.config/dhbw-cloud/credentials.json <<'EOF'
+   {"os_mgt": {"token": "os_mgt_..."}, "dns": {"token": "dynz_token_..."}}
+   EOF
+   chmod 600 ~/.config/dhbw-cloud/credentials.json
+   ```
+
+3. Write a minimal configuration. The API URLs default to `https://os-mgt-api.apps.dhbw.cloud` and `https://dyndnsapi.dhbw.cloud`.
+
+   ```hcl
+   terraform {
+     required_providers {
+       dhbwcloud = {
+         source = "pfisterer/dhbwcloud"
+       }
+     }
+   }
+
+   provider "dhbwcloud" {}
+
+   data "dhbwcloud_projects" "all" {}
+   ```
+
+4. Run `tofu init` and `tofu plan`.
+
+For a complete setup (project, VM, DNS name) see [examples/full](examples/full).
+
+## Resources and data sources
+
+| Name | Kind | Documentation | Example |
+| --- | --- | --- | --- |
+| `dhbwcloud_project` | resource | [docs](docs/resources/project.md) | [resource.tf](examples/resources/dhbwcloud_project/resource.tf) |
+| `dhbwcloud_dns_zone` | resource | [docs](docs/resources/dns_zone.md) | [resource.tf](examples/resources/dhbwcloud_dns_zone/resource.tf) |
+| `dhbwcloud_dns_record` | resource | [docs](docs/resources/dns_record.md) | [resource.tf](examples/resources/dhbwcloud_dns_record/resource.tf) |
+| `dhbwcloud_project` | data source | [docs](docs/data-sources/project.md) | [data-source.tf](examples/data-sources/dhbwcloud_project/data-source.tf) |
+| `dhbwcloud_projects` | data source | [docs](docs/data-sources/projects.md) | [data-source.tf](examples/data-sources/dhbwcloud_projects/data-source.tf) |
+| `dhbwcloud_openstack_credentials` | ephemeral resource | [docs](docs/ephemeral-resources/openstack_credentials.md) | [ephemeral-resource.tf](examples/ephemeral-resources/dhbwcloud_openstack_credentials/ephemeral-resource.tf) |
+
+DNS: everyone has a personal zone `<name>.users.dhbw.site` (portal, DNS zones); the server policy decides which further zones may be created (sub-zones of the personal zone are allowed). The API supports A and AAAA records only, one value per name and type.
 
 ## Configuration
 
@@ -21,7 +71,7 @@ The credentials file is `~/.config/dhbw-cloud/credentials.json` or the file name
 {"os_mgt": {"url": "https://os-mgt-api.apps.dhbw.cloud", "token": "os_mgt_..."}, "dns": {"url": "https://dyndnsapi.dhbw.cloud", "token": "dynz_token_..."}}
 ```
 
-A missing file is not an error; a missing token only matters once a resource of the respective service is used.
+A missing file is not an error; a missing token only matters once a resource of the respective service is used. Keep the file private (`chmod 600`); the tokens are personal.
 
 ```hcl
 terraform {
@@ -37,7 +87,7 @@ provider "dhbwcloud" {}
 
 ## OpenStack credentials (ephemeral)
 
-`dhbwcloud_openstack_credentials` creates a short-lived application credential for a project at the start of a run and deletes it at the end; it ends up in neither state nor plan and does not appear in the project history (otherwise every `plan` and `apply` would write two entries). The values are meant for the `provider "openstack"` block (see `examples/ephemeral-resources/`). This requires the administration of the DHBW Cloud instance to have enabled OpenStack credentials (os-mgt with `OPENSTACK_TWINS_ENABLED`); otherwise opening fails with an understandable message.
+`dhbwcloud_openstack_credentials` creates a short-lived application credential for a project at the start of a run and deletes it at the end; it ends up in neither state nor plan and does not appear in the project history (otherwise every `plan` and `apply` would write two entries). The values are meant for the `provider "openstack"` block (see `examples/ephemeral-resources/`). This requires the operator to have enabled OpenStack credentials (os-mgt with `OPENSTACK_TWINS_ENABLED`) for the instance; if not, opening fails with a clear message.
 
 Projects (`dhbwcloud_project`) and the infrastructure in them belong in separate stacks: the credentials only exist once the project has been approved and set up in OpenStack, and the openstack provider needs them already when planning.
 
@@ -45,7 +95,7 @@ If a run fails (for example a failed `tofu apply`), OpenTofu does not call the d
 
 ## Examples
 
-`examples/full/` contains two separate stacks: `projects/` requests a project with `dhbwcloud_project`, `infra/` fetches ephemeral OpenStack credentials and uses them to create an `openstack_compute_instance_v2`. The reference for each resource is under `docs/`.
+[`examples/full/`](examples/full) contains two separate stacks: `projects/` requests a project with `dhbwcloud_project`, `infra/` fetches ephemeral OpenStack credentials and creates a key pair, a security group, a VM on `DHBWV6` and an AAAA record for it; see its [README](examples/full/README.md). The reference for each resource is under [`docs/`](docs).
 
 ## Development
 
@@ -72,8 +122,8 @@ With `dev_overrides`, `tofu init` is not needed for this provider; OpenTofu then
 
 ## Release
 
-A tag `v*` starts `.github/workflows/release.yml`: goreleaser builds linux/darwin/windows for amd64 and arm64, creates `SHA256SUMS` and signs it with GPG (secrets `GPG_PRIVATE_KEY` and `PASSPHRASE`). The public key is registered with the registry.
+A tag `v*` starts `.github/workflows/release.yml`: goreleaser builds linux/darwin/windows for amd64 and arm64, creates `SHA256SUMS` and signs it with GPG (secrets `GPG_PRIVATE_KEY` and `PASSPHRASE`). The public key is registered with the registry. The GitHub release notes are the section of the tagged version in `CHANGELOG.md`, so add that section before tagging.
 
 ## License
 
-MPL-2.0, see `LICENSE`.
+MPL-2.0, see [LICENSE](LICENSE). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
