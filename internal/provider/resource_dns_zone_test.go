@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,8 @@ type fakeDNS struct {
 	readOnly bool
 	// zoneLimit makes POST /v1/zones/{zone} answer 403 with the limit text.
 	zoneLimit bool
+	// zoneForbidden makes GET /v1/zones/{zone} answer 403 as for a caller who is no longer an owner; listFails makes the record list fail; noKeyOnCreate leaves the key out of the create answer.
+	zoneForbidden, listFails, noKeyOnCreate bool
 }
 
 func newFakeDNS(t *testing.T) *fakeDNS {
@@ -77,8 +80,16 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.zones[zone] = true
-		reply(201, map[string]any{"success": map[string]any{"zone": zone, "zone_keys": f.keyJSON()}})
+		keys := f.keyJSON()
+		if f.noKeyOnCreate {
+			keys = []map[string]string{}
+		}
+		reply(201, map[string]any{"success": map[string]any{"zone": zone, "zone_keys": keys}})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/zones/"):
+		if f.zoneForbidden {
+			reply(403, map[string]any{"error": "Kein Eigentümer dieser Zone.", "code": "forbidden"})
+			return
+		}
 		if !f.zones[zone] {
 			reply(404, map[string]any{"error": "Die Zone gibt es nicht.", "code": "not_found"})
 			return
@@ -92,10 +103,18 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 			reply(400, map[string]any{"error": "TSIG-Header erforderlich: X-DNS-Key-Name, X-DNS-Key-Algorithm, X-DNS-Key.", "code": "bad_request"})
 			return
 		}
+		if f.listFails {
+			reply(500, map[string]any{"error": "Die Zonenübertragung ist fehlgeschlagen."})
+			return
+		}
 		z := r.URL.Query().Get("zone")
 		var out []map[string]any
 		for _, rec := range f.records {
-			out = append(out, map[string]any{"zone": z + ".", "name": rec.Name, "type": rec.Type, "ttl": rec.TTL, "value": rec.Value})
+			val := rec.Value
+			if a, err := netip.ParseAddr(val); err == nil {
+				val = a.String()
+			}
+			out = append(out, map[string]any{"zone": z + ".", "name": strings.ToLower(rec.Name), "type": rec.Type, "ttl": rec.TTL, "value": val})
 		}
 		reply(200, map[string]any{"records": out})
 	case r.Method == http.MethodPost && (r.URL.Path == "/v1/dns/records/create" || r.URL.Path == "/v1/dns/records/delete"):
@@ -460,4 +479,35 @@ func newDNSHarnessNoToken(t *testing.T) *dnsHarness {
 		t.Fatal(err)
 	}
 	return &dnsHarness{t: t, srv: srv, sch: sch, typ: zoneType}
+}
+
+func TestZoneImportNormalisesSpelling(t *testing.T) {
+	f := newFakeDNS(t)
+	h := newDNSHarness(t, f.URL, zoneType)
+	h.apply(h.null(), map[string]any{"name": "lab.example.org"})
+	st, ds := h.importState("Lab.Example.org.")
+	if hasError(ds) || st.IsNull() || h.attr(st, "name") != "lab.example.org" || h.attr(st, "id") != "lab.example.org" {
+		t.Fatalf("import must use the canonical name: %s %v", diagText(ds), st)
+	}
+}
+
+func TestZoneReadForbiddenRemovesFromStateWithWarning(t *testing.T) {
+	f := newFakeDNS(t)
+	h := newDNSHarness(t, f.URL, zoneType)
+	st, _ := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
+	f.zoneForbidden = true
+	out, ds := h.refresh(st)
+	if hasError(ds) || !out.IsNull() || !strings.Contains(warnText(ds), "lab.example.org") {
+		t.Fatalf("want removal with a warning, null=%v %s", out.IsNull(), diagText(ds))
+	}
+}
+
+func TestZoneCreateWithoutKeyInAnswerStoresNulls(t *testing.T) {
+	f := newFakeDNS(t)
+	f.noKeyOnCreate = true
+	h := newDNSHarness(t, f.URL, zoneType)
+	st, ds := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
+	if hasError(ds) || h.attr(st, "tsig_key") != "<null>" || h.attr(st, "tsig_key_name") != "<null>" {
+		t.Fatalf("want null key fields and a warning: %s %v", diagText(ds), st)
+	}
 }

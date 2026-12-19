@@ -7,11 +7,11 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -74,8 +74,8 @@ func (r *dnsRecordResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Description: "A oder AAAA (Großbuchstaben); mehr schreibt die API nicht. Eine Änderung ersetzt den Eintrag."},
 			"value": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				Description: "IPv4-Adresse (A) oder IPv6-Adresse (AAAA). Beim Vergleich mit der API zählt die Adresse, nicht die Schreibweise (2001:db8::1 und 2001:0db8:0:0:0:0:0:1 sind gleich); im State bleibt deine Schreibweise. Eine Änderung ersetzt den Eintrag."},
-			"ttl": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(300), PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
-				Description: "Gültigkeit in Sekunden, Standard 300. Eine Änderung ersetzt den Eintrag; wird sie außerhalb geändert, zeigt der nächste Refresh den Wert der API."},
+			"ttl": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(300), Validators: []validator.Int64{int64validator.AtLeast(1)},
+				Description: "Gültigkeit in Sekunden (mindestens 1), Standard 300. Eine Änderung wird an Ort und Stelle geschrieben, der Eintrag bleibt bestehen; wird sie außerhalb geändert, zeigt der nächste Refresh den Wert der API."},
 		},
 	}
 }
@@ -149,10 +149,20 @@ func (r *dnsRecordResource) ImportState(ctx context.Context, req resource.Import
 		resp.Diagnostics.AddError("Ungültige Import-ID", fmt.Sprintf("Erwartet wird <zone>/<name>/<type>/<value>, z. B. labor.example.org/www/A/192.0.2.10; erhalten %q.", req.ID))
 		return
 	}
-	for i, k := range []string{"zone", "name", "type", "value"} {
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, pathOf(k), parts[i])...)
+	// Spelling the schema validators would refuse (zone case, type case, value) is normalised or refused here, so an imported record does not plan a replacement.
+	zone := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[0])), ".")
+	typ := strings.ToUpper(parts[2])
+	if typ != "A" && typ != "AAAA" {
+		resp.Diagnostics.AddError("Ungültige Import-ID", fmt.Sprintf("Der Typ muss A oder AAAA sein; erhalten %q.", parts[2]))
+		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, pathOf("id"), req.ID)...)
+	if _, ok := normalizeValue(typ, parts[3]); !ok {
+		resp.Diagnostics.AddError("Ungültige Import-ID", fmt.Sprintf("Der Wert %q ist keine passende Adresse für Typ %s.", parts[3], typ))
+		return
+	}
+	for k, v := range map[string]string{"zone": zone, "name": parts[1], "type": typ, "value": parts[3], "id": recordID(zone, parts[1], typ, parts[3])} {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, pathOf(k), v)...)
+	}
 }
 
 // zoneKey reads the TSIG key of a zone from GET /v1/zones/{zone}. gone reports a zone that does not exist. A zone without a key in the answer means the token may not see it (read-only) and is reported with the read-only message; the key itself never appears in an error.
@@ -164,6 +174,9 @@ func (r *dnsRecordResource) zoneKey(ctx context.Context, api *dynz.ClientWithRes
 	switch {
 	case res.StatusCode() == http.StatusNotFound:
 		return k, true, nil
+	case res.StatusCode() == http.StatusForbidden && !isReadOnly(parseErrBody(res.Body), res.Body):
+		// Not an owner (any more): for the record the zone is as good as gone, but say so.
+		return k, true, &errDiag{summary: "DNS-Zone nicht mehr zugänglich", detail: "Die Zone " + zone + " gehört dir laut DNS-API nicht mehr."}
 	case res.StatusCode() != http.StatusOK:
 		d := APIError("DNS", res.StatusCode(), res.Body)
 		return k, false, &errDiag{summary: d.Summary(), detail: d.Detail()}
@@ -235,7 +248,7 @@ func (r *dnsRecordResource) Create(ctx context.Context, req resource.CreateReque
 	}
 	zone := plan.Zone.ValueString()
 	k, gone, e := r.zoneKey(ctx, api, zone)
-	if e != nil {
+	if e != nil && !gone {
 		resp.Diagnostics.AddError(e.summary, e.detail)
 		return
 	}
@@ -279,12 +292,15 @@ func (r *dnsRecordResource) Read(ctx context.Context, req resource.ReadRequest, 
 	}
 	zone := st.Zone.ValueString()
 	k, gone, e := r.zoneKey(ctx, api, zone)
-	if e != nil {
-		resp.Diagnostics.AddError(e.summary, e.detail)
+	if gone {
+		if e != nil {
+			resp.Diagnostics.AddWarning(e.summary, e.detail+" Der Eintrag wird aus dem State entfernt.")
+		}
+		resp.State.RemoveResource(ctx)
 		return
 	}
-	if gone {
-		resp.State.RemoveResource(ctx)
+	if e != nil {
+		resp.Diagnostics.AddError(e.summary, e.detail)
 		return
 	}
 	recs, e := r.listRecords(ctx, api, zone, k)
@@ -307,9 +323,34 @@ func (r *dnsRecordResource) Read(ctx context.Context, req resource.ReadRequest, 
 	resp.State.RemoveResource(ctx)
 }
 
-// Update is never called: every attribute forces replacement.
-func (r *dnsRecordResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("Eintrag kann nicht geändert werden", "Jede Änderung ersetzt den Eintrag; dieser Pfad sollte nie erreicht werden.")
+// Update changes the ttl, the only attribute that does not force replacement: the API writes a record as an upsert of its set, so writing the same value with the new ttl changes it in place and never deletes anything.
+func (r *dnsRecordResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan dnsRecordModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	api := dnsAPI(r.clients, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	zone := plan.Zone.ValueString()
+	k, gone, e := r.zoneKey(ctx, api, zone)
+	if gone {
+		resp.Diagnostics.AddError("Zone nicht gefunden", fmt.Sprintf("Die Zone %s gibt es nicht oder sie gehört dir nicht.", zone))
+		return
+	}
+	if e != nil {
+		resp.Diagnostics.AddError(e.summary, e.detail)
+		return
+	}
+	res, err := api.CreateDnsRecordWithResponse(ctx, r.body(plan, k))
+	if err != nil {
+		resp.Diagnostics.AddError("DNS-Eintrag konnte nicht geändert werden", err.Error())
+		return
+	}
+	if res.StatusCode() != http.StatusCreated && res.StatusCode() != http.StatusOK {
+		resp.Diagnostics.Append(APIError("DNS", res.StatusCode(), res.Body))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
 func (r *dnsRecordResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -321,17 +362,22 @@ func (r *dnsRecordResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 	zone := st.Zone.ValueString()
 	k, gone, e := r.zoneKey(ctx, api, zone)
-	if e != nil {
-		resp.Diagnostics.AddError(e.summary, e.detail)
+	if gone {
+		if e != nil {
+			resp.Diagnostics.AddWarning(e.summary, e.detail+" Der Eintrag wird aus dem State entfernt, ohne ihn zu löschen.")
+		}
 		return
 	}
-	if gone {
+	if e != nil {
+		resp.Diagnostics.AddError(e.summary, e.detail)
 		return
 	}
 	typ := st.Type.ValueString()
 	want, _ := normalizeValue(typ, st.Value.ValueString())
 	// The API deletes the whole set of name and type. Values that someone else added to it would go with it, so name them.
-	if recs, e := r.listRecords(ctx, api, zone, k); e == nil {
+	if recs, e := r.listRecords(ctx, api, zone, k); e != nil {
+		resp.Diagnostics.AddWarning("Weitere Werte nicht geprüft", "Ob der Satz außer diesem Wert weitere enthält, ließ sich nicht prüfen ("+e.summary+"); die API löscht alle Werte desselben Namens und Typs zugleich.")
+	} else {
 		var others []string
 		for _, rec := range sameSet(recs, normalizeName(st.Name.ValueString(), zone), typ) {
 			if v := recordValueOf(rec, typ); v != want {

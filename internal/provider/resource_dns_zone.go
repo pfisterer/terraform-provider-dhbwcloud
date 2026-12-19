@@ -79,8 +79,10 @@ func (r *dnsZoneResource) Configure(_ context.Context, req resource.ConfigureReq
 }
 
 func (r *dnsZoneResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), req.ID)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	// The server stores zones lower case without a trailing dot; importing another spelling would plan a replacement of the zone.
+	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(req.ID)), ".")
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), name)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), name)...)
 }
 
 // dnsAPI returns the DNS client or reports why there is none.
@@ -147,9 +149,11 @@ func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddWarning("TSIG-Schlüssel fehlt in der Antwort", "Die Zone wurde angelegt, aber die Antwort der API enthielt keinen TSIG-Schlüssel. Er wird beim nächsten Refresh gelesen.")
 	}
 	plan.ID = types.StringValue(name)
-	plan.TSIGKeyName = types.StringValue(k.Name)
-	plan.TSIGAlgorithm = types.StringValue(k.Algorithm)
-	plan.TSIGKey = types.StringValue(k.Key)
+	if k.complete() {
+		plan.TSIGKeyName, plan.TSIGAlgorithm, plan.TSIGKey = types.StringValue(k.Name), types.StringValue(k.Algorithm), types.StringValue(k.Key)
+	} else {
+		plan.TSIGKeyName, plan.TSIGAlgorithm, plan.TSIGKey = types.StringNull(), types.StringNull(), types.StringNull()
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -167,6 +171,11 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 	switch {
 	case res.StatusCode() == http.StatusNotFound:
+		resp.State.RemoveResource(ctx)
+		return
+	case res.StatusCode() == http.StatusForbidden && !isReadOnly(parseErrBody(res.Body), res.Body):
+		// The server answers 403 when the caller is no longer an owner of the zone; for this state it is gone.
+		resp.Diagnostics.AddWarning("DNS-Zone nicht mehr zugänglich", fmt.Sprintf("Die Zone %s gehört dir laut DNS-API nicht mehr und wird aus dem State entfernt. Die Zone selbst bleibt bestehen.", st.Name.ValueString()))
 		resp.State.RemoveResource(ctx)
 		return
 	case res.StatusCode() != http.StatusOK:
@@ -207,4 +216,11 @@ func (r *dnsZoneResource) Delete(ctx context.Context, req resource.DeleteRequest
 	default:
 		resp.Diagnostics.Append(APIError("DNS", res.StatusCode(), res.Body))
 	}
+}
+
+// parseErrBody decodes an API error body for isReadOnly; an undecodable body gives the zero value.
+func parseErrBody(body []byte) apiErrorBody {
+	var b apiErrorBody
+	_ = json.Unmarshal(body, &b)
+	return b
 }

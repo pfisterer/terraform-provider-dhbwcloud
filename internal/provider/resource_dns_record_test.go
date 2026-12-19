@@ -3,8 +3,6 @@ package provider
 import (
 	"strings"
 	"testing"
-
-	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 const recordType = "dhbwcloud_dns_record"
@@ -171,10 +169,10 @@ func TestRecordDestroyWhenZoneOrRecordAlreadyGone(t *testing.T) {
 	}
 }
 
-func TestRecordAttributesForceReplacementAndTTLDefault(t *testing.T) {
+func TestRecordIdentityAttributesForceReplacementAndTTLDefaults(t *testing.T) {
 	_, h := newRecordFake(t)
 	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
-	for k, v := range map[string]any{"value": "192.0.2.11", "ttl": 60, "name": "web", "zone": "x.example.org", "type": "AAAA"} {
+	for k, v := range map[string]any{"value": "192.0.2.11", "name": "web", "zone": "x.example.org", "type": "AAAA"} {
 		cfg := recCfg("www", "A", "192.0.2.10")
 		cfg[k] = v
 		if k == "type" {
@@ -198,9 +196,9 @@ func TestRecordValidation(t *testing.T) {
 	}
 }
 
-func TestRecordImportByIDWithSlashesInValue(t *testing.T) {
+func TestRecordImportByID(t *testing.T) {
 	f, h := newRecordFake(t)
-	f.seed(fakeRecord{"www.lab.example.org.", "A", "192.0.2.10", 120}, fakeRecord{"@x", "A", "1.1.1.1", 1})
+	f.seed(fakeRecord{"www.lab.example.org.", "A", "192.0.2.10", 120})
 	st, ds := h.importState("lab.example.org/www/A/192.0.2.10")
 	if hasError(ds) || st.IsNull() {
 		t.Fatalf("import: %s", diagText(ds))
@@ -227,4 +225,71 @@ func TestRecordTTLDriftShownAfterRefresh(t *testing.T) {
 	}
 }
 
-var _ = tftypes.String
+func TestRecordTTLChangeUpdatesInPlaceWithoutDelete(t *testing.T) {
+	f, h := newRecordFake(t)
+	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
+	cfg := recCfg("www", "A", "192.0.2.10")
+	cfg["ttl"] = 60
+	pr, ds := h.plan(st, cfg)
+	if hasError(ds) || len(pr.RequiresReplace) != 0 {
+		t.Fatalf("a ttl change must not replace: %v %s", pr.RequiresReplace, diagText(ds))
+	}
+	out, ds := h.apply(st, cfg)
+	if hasError(ds) || h.attr(out, "ttl") != "60" {
+		t.Fatalf("update: %s ttl=%s", diagText(ds), h.attr(out, "ttl"))
+	}
+	if strings.Contains(f.callList(), "records/delete") {
+		t.Errorf("update must be an upsert, not a delete: %s", f.callList())
+	}
+	if recs := f.recordsNow(); len(recs) != 1 || recs[0].TTL != 60 {
+		t.Errorf("records: %v", recs)
+	}
+}
+
+func TestRecordTTLMustBePositive(t *testing.T) {
+	_, h := newRecordFake(t)
+	for _, ttl := range []int{0, -5} {
+		cfg := recCfg("www", "A", "192.0.2.10")
+		cfg["ttl"] = ttl
+		if _, ds := h.apply(h.null(), cfg); !hasError(ds) {
+			t.Errorf("ttl %d should be rejected", ttl)
+		}
+	}
+}
+
+func TestRecordReadZoneForbiddenRemovesWithWarning(t *testing.T) {
+	f, h := newRecordFake(t)
+	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
+	f.zoneForbidden = true
+	out, ds := h.refresh(st)
+	if hasError(ds) || !out.IsNull() || !strings.Contains(warnText(ds), "lab.example.org") {
+		t.Fatalf("want removal with a warning, null=%v %s", out.IsNull(), diagText(ds))
+	}
+}
+
+func TestRecordDestroyWarnsWhenListFails(t *testing.T) {
+	f, h := newRecordFake(t)
+	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
+	f.listFails = true
+	ds := h.destroy(st)
+	if hasError(ds) || !strings.Contains(warnText(ds), "nicht geprüft") {
+		t.Fatalf("want a warning that other values were not checked, got %s", diagText(ds))
+	}
+	if !strings.Contains(f.callList(), "records/delete") {
+		t.Error("destroy must still delete")
+	}
+}
+
+func TestRecordImportNormalisesAndValidates(t *testing.T) {
+	f, h := newRecordFake(t)
+	f.seed(fakeRecord{"www.lab.example.org.", "A", "192.0.2.10", 120})
+	st, ds := h.importState("Lab.Example.org./www/a/192.0.2.10")
+	if hasError(ds) || st.IsNull() || h.attr(st, "zone") != "lab.example.org" || h.attr(st, "type") != "A" || h.attr(st, "id") != "lab.example.org/www/A/192.0.2.10" {
+		t.Fatalf("import: %s %v", diagText(ds), st)
+	}
+	for _, id := range []string{"lab.example.org/www/TXT/x", "lab.example.org/www/A/not-an-ip", "lab.example.org/www/AAAA/192.0.2.10"} {
+		if _, ds := h.importState(id); !hasError(ds) {
+			t.Errorf("%q must be refused", id)
+		}
+	}
+}
