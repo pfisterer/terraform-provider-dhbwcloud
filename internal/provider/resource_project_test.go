@@ -27,6 +27,7 @@ type fakeProjects struct {
 	approveAfterGets int
 	gets             int
 	changePending    bool
+	raceApprove      bool
 	releaseStatus    int
 	releaseBody      string
 	rejectOnGet      bool
@@ -111,8 +112,13 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 				p["allocations"].([]node)[0]["limit"] = body["limit"]
 			}
 		} else if f.changePending {
+			// Like the server: the project stays approved with its granted limit, the request waits on the allocation.
 			alloc["status"] = "change_pending"
-			p["allocations"] = []node{{"budget_id": "b1", "status": "change_pending", "pending": node{"limit": body["limit"]}}}
+			pend := node{"limit": body["limit"], "termination_date": body["termination_date"]}
+			if body["limit"] == nil {
+				pend["limit"] = p["limit"]
+			}
+			p["allocations"] = []node{{"id": "a1", "budget_id": "b1", "status": "change_pending", "limit": p["limit"], "pending": pend}}
 		} else {
 			if body["limit"] != nil {
 				p["limit"] = body["limit"] // replaces the whole limit, as the server does
@@ -126,6 +132,12 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(200, alloc)
 	case key == "POST /v1/nodes/a1/release":
+		if f.raceApprove {
+			f.nodes["p1"]["status"] = "approved"
+			f.nodes["p1"]["allocations"] = []node{{"id": "a1", "budget_id": "b1", "status": "approved"}}
+			reply(200, node{"id": "a1", "kind": "allocation", "status": "ended"})
+			return
+		}
 		f.nodes["p1"]["status"] = "rejected"
 		reply(200, node{"id": "a1", "kind": "allocation", "status": "ended"})
 	case key == "POST /v1/nodes/p1/release":
@@ -482,11 +494,84 @@ func TestProjectUpdateLimitsUsesRequestChangeAndWarnsWhenPending(t *testing.T) {
 	if num(t, limits["cores"]) != 16 {
 		t.Errorf("state keeps the planned limits, got %v", limits)
 	}
-	// The next refresh shows what is really granted.
+	// The change waits on the allocation: a refresh shows the requested values, the plan has no diff and no second request is filed (that would notify the managers again and invalidate an approval in progress).
 	st, _ = h.refresh(st)
 	_ = attrs(t, st)["limits"].As(&limits)
-	if num(t, limits["cores"]) != 8 {
-		t.Errorf("refresh should show the granted limit, got %v", limits)
+	if num(t, limits["cores"]) != 16 {
+		t.Errorf("refresh should show the requested limit while the change waits, got %v", limits)
+	}
+	if _, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}, "reason": "mehr Kerne"})); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	if n := strings.Count(f.callList(), "request-change"); n != 1 {
+		t.Errorf("want one request-change in total, got %d: %s", n, f.callList())
+	}
+}
+
+func TestProjectWaitingEndDateChangeIsReadBackFromThePendingChange(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"termination_date": "2027-03-31"}))
+	f.changePending = true
+	cfg := baseCfg(map[string]any{"termination_date": "2027-09-30"})
+	st, ds := h.apply(st, cfg)
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	st, _ = h.refresh(st)
+	if got := str(t, attrs(t, st)["termination_date"]); got != "2027-09-30" {
+		t.Errorf("termination_date = %q", got)
+	}
+	h.apply(st, cfg)
+	if n := strings.Count(f.callList(), "request-change"); n != 1 {
+		t.Errorf("want one request-change in total, got %d", n)
+	}
+}
+
+func TestProjectImportThenLimitsChangeKeepsServerDefaults(t *testing.T) {
+	f := newFakeProjects(t)
+	f.nodes["p1"] = proj("p1", "Lab", node{"funding_budget_ids": []string{"b1"}, "limit": map[string]any{"cores": 8, "ram_gb": 16, "ws-profile-gpu": 1}, "bindings": approvedBinding()})
+	h := newResHarness(t, f.URL)
+	vt := h.typ(projType)
+	ir, err := h.srv.ImportResourceState(context.Background(), &tfprotov6.ImportResourceStateRequest{TypeName: projType, ID: "p1"})
+	if err != nil || hasError(ir.Diagnostics) {
+		t.Fatal(err, diagText(ir.Diagnostics))
+	}
+	imported, _ := ir.ImportedResources[0].State.Unmarshal(vt)
+	st, ds := h.refresh(imported)
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	if _, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}})); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	lim, _ := f.bodies["POST /v1/nodes/p1/request-change"]["limit"].(map[string]any)
+	if lim["cores"] != float64(16) || lim["ws-profile-gpu"] != float64(1) {
+		t.Errorf("the default key must survive: %v", lim)
+	}
+}
+
+func TestProjectDeleteRacingAnApprovalFallsBackToReleaseWithDelete(t *testing.T) {
+	f := newFakeProjects(t)
+	f.createStatus, f.raceApprove = "pending", true
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"wait_for_active": false}))
+	if ds := h.destroy(st); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	if b := f.bodies["POST /v1/nodes/p1/release"]; b["delete"] != true {
+		t.Errorf("calls: %s, release body %v", f.callList(), b)
+	}
+}
+
+func TestProjectDeleteOfPendingProjectWithoutPendingAllocationFails(t *testing.T) {
+	f := newFakeProjects(t)
+	f.createStatus = "pending"
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"wait_for_active": false}))
+	f.nodes["p1"]["allocations"] = []node{}
+	if ds := h.destroy(st); !hasError(ds) {
+		t.Error("destroy must not report success while the request stays")
 	}
 }
 
@@ -640,13 +725,13 @@ func TestProjectUpdateLimitsKeepsKeysTheConfigNeverNamed(t *testing.T) {
 	if lim["cores"] != float64(16) || lim["ws-profile-gpu"] != float64(1) {
 		t.Errorf("request-change must carry the server's other keys: %v", lim)
 	}
-	// A key removed from the configuration that the state had is dropped.
+	// A key removed from the configuration is no longer managed and stays as the server has it (set it to 0 to give it back).
 	_, ds = h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16}}))
 	if hasError(ds) {
 		t.Fatal(diagText(ds))
 	}
 	lim, _ = f.bodies["POST /v1/nodes/p1/request-change"]["limit"].(map[string]any)
-	if _, has := lim["ram_gb"]; has || lim["ws-profile-gpu"] != float64(1) {
+	if lim["ram_gb"] != float64(16) || lim["ws-profile-gpu"] != float64(1) {
 		t.Errorf("limit = %v", lim)
 	}
 }

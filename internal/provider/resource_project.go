@@ -86,7 +86,7 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"name": schema.StringAttribute{Required: true, Description: "Name des Projekts. Eine Umbenennung wirkt sofort und braucht keine Genehmigung."},
 			"parent_id": schema.StringAttribute{Required: true, Description: "ID des Budgets, bei dem das Projekt beantragt wird und aus dem es seine Ressourcen bezieht. Eine Änderung ersetzt das Projekt, also löscht das alte endgültig.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"limits": schema.MapAttribute{Required: true, ElementType: types.Int64Type, Description: "Beantragte Ressourcen (Ressource zu Menge, z. B. cores, ram_gb). Eine spätere Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; dann bleibt der Wert im State der beantragte, bis ein Refresh den genehmigten zeigt. Vom Server ergänzte Schlüssel, die hier nicht stehen, werden ignoriert."},
+			"limits": schema.MapAttribute{Required: true, ElementType: types.Int64Type, Description: "Beantragte Ressourcen (Ressource zu Menge, z. B. cores, ram_gb). Eine spätere Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; dann bleibt der Wert im State der beantragte, bis ein Refresh den genehmigten zeigt. Vom Server ergänzte Schlüssel, die hier nicht stehen, werden ignoriert; ein Schlüssel, den du aus der Konfiguration entfernst, wird nicht mehr verwaltet und behält seinen Wert (setze ihn auf 0, um ihn zurückzugeben)."},
 			"termination_date": schema.StringAttribute{Optional: true, Computed: true, Description: "Enddatum des Projekts als Datum (JJJJ-MM-TT). Ohne Angabe gilt das spätestmögliche Ende des Budgets. Eine Änderung ist ein Änderungsantrag.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"members": schema.ListNestedAttribute{Optional: true, Computed: true, Description: "Personen und Gruppen mit Zugriff auf das Projekt. Ohne Angabe bleiben die Mitglieder unverändert; eine leere Liste entfernt alle.",
@@ -277,7 +277,7 @@ func stateFromNode(ctx context.Context, prior projectResourceModel, n osmgt.Mode
 		out.WaitTimeout = types.StringValue(defaultWaitTimeout)
 	}
 	if !(planned && known(prior.TerminationDate)) {
-		out.TerminationDate = pm.TerminationDate
+		out.TerminationDate = strOrNull(effectiveEnd(n))
 	}
 
 	apiMembers := nodeMembers(n)
@@ -317,30 +317,48 @@ func stateFromNode(ctx context.Context, prior projectResourceModel, n osmgt.Mode
 	return out, diags
 }
 
-// effectiveLimit is what the project has or, while it waits for its first approval, what it asked for: the server reports limit {} for a waiting project (only paying allocations are summed) and carries the request on its pending allocations.
+// effectiveLimit is what the project has or has asked for. A waiting project reports limit {} (only paying allocations are summed), so its request is read from the pending allocations. On an approved project a change that waits stays on the allocation (status change_pending, pending.limit) while the project keeps the granted limit, so the proposal counts, not the grant: otherwise every apply would file the same change again, notify the managers again and invalidate an approval in progress.
 func effectiveLimit(n osmgt.ModelNode) map[string]int {
 	out := map[string]int{}
-	if n.Limit != nil && deref(n.Status) != "pending" {
-		for k, v := range *n.Limit {
-			out[k] = v
+	add := func(q *osmgt.CommonProjectQuota) {
+		if q != nil {
+			for k, v := range *q {
+				out[k] += v
+			}
 		}
-		return out
 	}
 	if n.Allocations != nil {
 		for _, a := range *n.Allocations {
-			if deref(a.Status) == "pending" && a.Limit != nil {
-				for k, v := range *a.Limit {
-					out[k] += v
+			switch deref(a.Status) {
+			case "pending":
+				add(a.Limit)
+			case "approved":
+				add(a.Limit)
+			case "change_pending":
+				if a.Pending != nil && a.Pending.Limit != nil {
+					add(a.Pending.Limit)
+				} else {
+					add(a.Limit)
 				}
 			}
 		}
 	}
 	if len(out) == 0 && n.Limit != nil {
-		for k, v := range *n.Limit {
-			out[k] = v
-		}
+		add(n.Limit)
 	}
 	return out
+}
+
+// effectiveEnd is the end date the project has or, while a change of it waits on an allocation, the one asked for.
+func effectiveEnd(n osmgt.ModelNode) *string {
+	if n.Allocations != nil {
+		for _, a := range *n.Allocations {
+			if deref(a.Status) == "change_pending" && a.Pending != nil && a.Pending.TerminationDate != nil {
+				return a.Pending.TerminationDate
+			}
+		}
+	}
+	return n.TerminationDate
 }
 
 // inFunding reports whether the budget pays for the project (or, while it waits, is the budget of one of its allocations), so a parent_id of the configuration that is one of several is not overwritten.
@@ -529,7 +547,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	change := osmgt.TreeChangeNodeRequest{}
 	changed := false
 	if !plan.Limits.Equal(state.Limits) {
-		// request-change replaces the allocation's whole limit, so the keys the configuration never named (default availabilities the server added) are carried over from what the server has now; keys the state had and the configuration dropped are removed.
+		// request-change replaces the allocation's whole limit, so every key the configuration does not name (default availabilities the server added, keys removed from the configuration) is carried over from what the server has now.
 		current, found, dg := getProject(ctx, c, id)
 		resp.Diagnostics.Append(dg...)
 		if resp.Diagnostics.HasError() {
@@ -540,9 +558,6 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 			for k, v := range effectiveLimit(current) {
 				merged[k] = v
 			}
-		}
-		for k := range quotaOf(ctx, state.Limits, &resp.Diagnostics) {
-			delete(merged, k)
 		}
 		for k, v := range quotaOf(ctx, plan.Limits, &resp.Diagnostics) {
 			merged[k] = v
@@ -586,7 +601,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	if changed && changePending(n) {
-		resp.Diagnostics.AddWarning("Änderung wartet auf Genehmigung", fmt.Sprintf("Die Änderung am Projekt %q ist beantragt und wartet auf Genehmigung durch die Verwaltenden des Budgets %s. Bis dahin gelten die bisherigen Werte; ein Refresh zeigt sie, ein weiterer Lauf ändert den offenen Antrag.", plan.Name.ValueString(), budgetName(ctx, c, plan.ParentID.ValueString())))
+		resp.Diagnostics.AddWarning("Änderung wartet auf Genehmigung", fmt.Sprintf("Die Änderung am Projekt %q ist beantragt und wartet auf Genehmigung durch die Verwaltenden des Budgets %s. Bis dahin gelten die bisherigen Werte; State und Plan führen die beantragten Werte, ein weiterer Lauf mit unveränderter Konfiguration stellt keinen neuen Antrag.", plan.Name.ValueString(), budgetName(ctx, c, plan.ParentID.ValueString())))
 	}
 	st, dg := stateFromNode(ctx, plan, n, true)
 	resp.Diagnostics.Append(dg...)
@@ -611,6 +626,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	case "pending":
 		// A request that was never approved is withdrawn by ending its pending allocations; nothing exists in OpenStack yet.
+		withdrawn := 0
 		if n.Allocations != nil {
 			for _, a := range *n.Allocations {
 				if deref(a.Status) != "pending" || a.Id == nil {
@@ -625,9 +641,24 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 					resp.Diagnostics.Append(APIError("os-mgt", rr.StatusCode(), rr.Body))
 					return
 				}
+				withdrawn++
 			}
 		}
-		return
+		if withdrawn == 0 {
+			resp.Diagnostics.AddError("Antrag nicht gefunden", fmt.Sprintf("Das Projekt %q wartet auf Genehmigung, hat aber keine offene Zuteilung, die sich zurückziehen ließe. Es wurde nichts gelöscht; zieh den Antrag im Portal zurück.", id))
+			return
+		}
+		// Approved while the withdrawal ran: the project exists now, and destroying it was asked for.
+		after, found, dg := getProject(ctx, c, id)
+		resp.Diagnostics.Append(dg...)
+		if resp.Diagnostics.HasError() || !found {
+			return
+		}
+		switch deref(after.Status) {
+		case "approved", "change_pending":
+		default:
+			return
+		}
 	}
 	rr, err := c.ReleaseNodeWithResponse(ctx, id, osmgt.TreeReleaseNodeRequest{Delete: ptr(true)})
 	if err != nil {
