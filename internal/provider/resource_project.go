@@ -86,8 +86,8 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"name": schema.StringAttribute{Required: true, Description: "Name des Projekts. Eine Umbenennung wirkt sofort und braucht keine Genehmigung."},
 			"parent_id": schema.StringAttribute{Required: true, Description: "ID des Budgets, bei dem das Projekt beantragt wird und aus dem es seine Ressourcen bezieht. Eine Änderung ersetzt das Projekt, also löscht das alte endgültig.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"limits": schema.MapAttribute{Required: true, ElementType: types.Int64Type, Description: "Beantragte Ressourcen (Ressource zu Menge, z. B. cores, ram_gb). Eine spätere Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; dann bleibt der Wert im State der beantragte, bis ein Refresh den genehmigten zeigt. Vom Server ergänzte Schlüssel, die hier nicht stehen, werden ignoriert; ein Schlüssel, den du aus der Konfiguration entfernst, wird nicht mehr verwaltet und behält seinen Wert (setze ihn auf 0, um ihn zurückzugeben)."},
-			"termination_date": schema.StringAttribute{Optional: true, Computed: true, Description: "Enddatum des Projekts als Datum (JJJJ-MM-TT). Ohne Angabe gilt das spätestmögliche Ende des Budgets. Eine Änderung ist ein Änderungsantrag.",
+			"limits": schema.MapAttribute{Required: true, ElementType: types.Int64Type, Description: "Beantragte Ressourcen (Ressource zu Menge, z. B. cores, ram_gb). Eine spätere Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; solange er wartet, zeigen State und Refresh die beantragten Werte, erst nach der Entscheidung die genehmigten. Wird der Antrag abgelehnt oder anders genehmigt, zeigt der nächste Plan den Unterschied, und ein Apply stellt den Antrag erneut, bis du die Konfiguration anpasst. Vom Server ergänzte Schlüssel, die hier nicht stehen, werden ignoriert; ein Schlüssel, den du aus der Konfiguration entfernst, wird nicht mehr verwaltet und behält seinen Wert (setze ihn auf 0, um ihn zurückzugeben)."},
+			"termination_date": schema.StringAttribute{Optional: true, Computed: true, Description: "Enddatum des Projekts als Datum (JJJJ-MM-TT). Ohne Angabe gilt das spätestmögliche Ende des Budgets. Eine Änderung ist ein Änderungsantrag und kann auf Genehmigung warten; solange sie wartet, zeigt der State das beantragte Datum. Nach einer Ablehnung zeigt der nächste Plan den Unterschied, und ein Apply stellt den Antrag erneut.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"members": schema.ListNestedAttribute{Optional: true, Computed: true, Description: "Personen und Gruppen mit Zugriff auf das Projekt. Ohne Angabe bleiben die Mitglieder unverändert; eine leere Liste entfernt alle.",
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
@@ -546,28 +546,39 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	change := osmgt.TreeChangeNodeRequest{}
 	changed := false
-	if !plan.Limits.Equal(state.Limits) {
-		// request-change replaces the allocation's whole limit, so every key the configuration does not name (default availabilities the server added, keys removed from the configuration) is carried over from what the server has now.
+	if !plan.Limits.Equal(state.Limits) || (known(plan.TerminationDate) && !plan.TerminationDate.Equal(state.TerminationDate)) {
+		// The server replaces the whole waiting proposal with the fields of the request, and request-change replaces the allocation's whole limit. So a request always carries the complete desired proposal: the limit with every key the configuration does not name (default availabilities, keys removed from the configuration) taken from what the server has now, and the end date. Nothing is filed when that equals what the server already has or waits for.
 		current, found, dg := getProject(ctx, c, id)
 		resp.Diagnostics.Append(dg...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		merged := osmgt.CommonProjectQuota{}
 		if found {
-			for k, v := range effectiveLimit(current) {
+			have := effectiveLimit(current)
+			merged := osmgt.CommonProjectQuota{}
+			for k, v := range have {
 				merged[k] = v
 			}
+			for k, v := range quotaOf(ctx, plan.Limits, &resp.Diagnostics) {
+				merged[k] = v
+			}
+			haveEnd := effectiveEnd(current)
+			end := haveEnd
+			if known(plan.TerminationDate) {
+				end = ptr(plan.TerminationDate.ValueString())
+			}
+			sameEnd := (end == nil && haveEnd == nil) || (end != nil && haveEnd != nil && *end == *haveEnd)
+			sameLimit := len(merged) == len(have)
+			for k, v := range merged {
+				if hv, ok := have[k]; !ok || hv != v {
+					sameLimit = false
+				}
+			}
+			if !sameLimit || !sameEnd {
+				change.Limit, change.TerminationDate = &merged, end
+				changed = true
+			}
 		}
-		for k, v := range quotaOf(ctx, plan.Limits, &resp.Diagnostics) {
-			merged[k] = v
-		}
-		change.Limit = &merged
-		changed = true
-	}
-	if known(plan.TerminationDate) && !plan.TerminationDate.Equal(state.TerminationDate) {
-		change.TerminationDate = ptr(plan.TerminationDate.ValueString())
-		changed = true
 	}
 	if !plan.Members.IsUnknown() && !plan.Members.Equal(state.Members) {
 		change.AuthorizedUsers = ptr(membersOf(ctx, plan.Members, &resp.Diagnostics))

@@ -114,9 +114,13 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 		} else if f.changePending {
 			// Like the server: the project stays approved with its granted limit, the request waits on the allocation.
 			alloc["status"] = "change_pending"
-			pend := node{"limit": body["limit"], "termination_date": body["termination_date"]}
-			if body["limit"] == nil {
-				pend["limit"] = p["limit"]
+			// The proposal is replaced by exactly the fields sent, as the server does.
+			pend := node{}
+			if body["limit"] != nil {
+				pend["limit"] = body["limit"]
+			}
+			if body["termination_date"] != nil {
+				pend["termination_date"] = body["termination_date"]
 			}
 			p["allocations"] = []node{{"id": "a1", "budget_id": "b1", "status": "change_pending", "limit": p["limit"], "pending": pend}}
 		} else {
@@ -814,5 +818,56 @@ func TestProjectMembersSpellingOfTheServerDoesNotDiff(t *testing.T) {
 	st2, _ := h.refresh(st)
 	if _, ds := h.apply(st2, baseCfg(map[string]any{"members": members})); hasError(ds) || strings.Count(f.callList(), "request-change") > 0 {
 		t.Errorf("calls: %s", f.callList())
+	}
+}
+
+func TestProjectTwoWaitingChangesOfDifferentAttributesDoNotDropEachOther(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"termination_date": "2027-03-31"}))
+	f.changePending = true
+	cfg1 := baseCfg(map[string]any{"termination_date": "2027-03-31", "limits": map[string]any{"cores": 16, "ram_gb": 16}})
+	st, ds := h.apply(st, cfg1)
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	cfg2 := baseCfg(map[string]any{"termination_date": "2027-09-30", "limits": map[string]any{"cores": 16, "ram_gb": 16}})
+	st, ds = h.apply(st, cfg2)
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	pend := f.nodes["p1"]["allocations"].([]node)[0]["pending"].(node)
+	if pend["limit"] == nil || pend["termination_date"] != "2027-09-30" {
+		t.Fatalf("the proposal must carry both changes: %v", pend)
+	}
+	st, _ = h.refresh(st)
+	for i := 0; i < 2; i++ {
+		var ds2 []*tfprotov6.Diagnostic
+		st, ds2 = h.apply(st, cfg2)
+		if hasError(ds2) {
+			t.Fatal(diagText(ds2))
+		}
+		st, _ = h.refresh(st)
+	}
+	if n := strings.Count(f.callList(), "request-change"); n != 2 {
+		t.Errorf("want two request-changes (one per config change), got %d", n)
+	}
+}
+
+func TestProjectRemovingALimitKeyFilesNoEmptyRequest(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"limits": map[string]any{"cores": 8, "ram_gb": 16, "extra": 1}}))
+	st, ds := h.apply(st, baseCfg(nil))
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	if strings.Contains(f.callList(), "request-change") {
+		t.Errorf("a request that changes nothing was filed: %s", f.callList())
+	}
+	var limits map[string]tftypes.Value
+	_ = attrs(t, st)["limits"].As(&limits)
+	if len(limits) != 2 {
+		t.Errorf("state limits = %v", limits)
 	}
 }
