@@ -103,27 +103,21 @@ type tsigKey struct{ Name, Algorithm, Key string }
 
 func (k tsigKey) complete() bool { return k.Name != "" && k.Algorithm != "" && k.Key != "" }
 
-// parseZoneBody reads the key of a zone out of the raw answer. The server wraps the zone as {"success": zone} on create and {"zoneData": zone} on GET, which the generated client does not describe (it types both as the bare zone), so the body is parsed here. The bare form is accepted as well. A read-only token gets an empty key list.
-func parseZoneBody(body []byte) (tsigKey, bool) {
-	var b struct {
-		Success  *dynz.AppZoneDataResponse `json:"success"`
-		ZoneData *dynz.AppZoneDataResponse `json:"zoneData"`
-		dynz.AppZoneDataResponse
-	}
-	if err := json.Unmarshal(body, &b); err != nil {
-		return tsigKey{}, false
-	}
-	z := &b.AppZoneDataResponse
-	if b.Success != nil {
-		z = b.Success
-	} else if b.ZoneData != nil {
-		z = b.ZoneData
-	}
-	if z.ZoneKeys == nil || len(*z.ZoneKeys) == 0 {
-		return tsigKey{}, true
+// keyOf takes the TSIG key out of a zone as the API answers it (wrapped in success on create and in zoneData on GET; the generated client describes both). A read-only token gets an empty key list, a nil zone gives an empty key.
+func keyOf(z *dynz.AppZoneDataResponse) tsigKey {
+	if z == nil || z.ZoneKeys == nil || len(*z.ZoneKeys) == 0 {
+		return tsigKey{}
 	}
 	k := (*z.ZoneKeys)[0]
-	return tsigKey{Name: deref(k.Keyname), Algorithm: deref(k.Algorithm), Key: deref(k.Key)}, true
+	return tsigKey{Name: deref(k.Keyname), Algorithm: deref(k.Algorithm), Key: deref(k.Key)}
+}
+
+// zoneOfGet is the zone in the answer of GET /v1/zones/{zone}, nil when there is none.
+func zoneOfGet(res *dynz.GetZoneResponse) *dynz.AppZoneDataResponse {
+	if res == nil || res.JSON200 == nil {
+		return nil
+	}
+	return res.JSON200.ZoneData
 }
 
 func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -143,8 +137,12 @@ func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.Append(APIError("DNS", res.StatusCode(), res.Body))
 		return
 	}
-	k, ok := parseZoneBody(res.Body)
-	if !ok || !k.complete() {
+	var created *dynz.AppZoneDataResponse
+	if res.JSON201 != nil {
+		created = res.JSON201.Success
+	}
+	k := keyOf(created)
+	if !k.complete() {
 		// The zone exists now but its key is unknown; an error would leave an unmanaged zone, so state it and let the next refresh read the key.
 		resp.Diagnostics.AddWarning("TSIG-Schlüssel fehlt in der Antwort", "Die Zone wurde angelegt, aber die Antwort der API enthielt keinen TSIG-Schlüssel. Er wird beim nächsten Refresh gelesen.")
 	}
@@ -184,7 +182,7 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 	st.ID = st.Name
 	// A read-only token gets the zone without its key; what the state knows stays.
-	if k, ok := parseZoneBody(res.Body); ok && k.complete() {
+	if k := keyOf(zoneOfGet(res)); k.complete() {
 		st.TSIGKeyName = types.StringValue(k.Name)
 		st.TSIGAlgorithm = types.StringValue(k.Algorithm)
 		st.TSIGKey = types.StringValue(k.Key)
@@ -218,13 +216,16 @@ func (r *dnsZoneResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 }
 
-// isNotOwner reports the one 403 of GET /v1/zones/{zone} that means the zone is no longer the caller's: the server's text "Kein Eigentümer dieser Zone." (or "Not an owner of this zone." with Accept-Language en). Its code is only the generic "forbidden", shared with 403s for a wrong kind of token (zone-events ingest token, platform identity), which must stay errors so a misconfigured token never empties the state.
+// isNotOwner reports the one 403 of GET /v1/zones/{zone} that means the zone is no longer the caller's. The server answers it with the code not_owner; older servers answer it with the generic code forbidden, shared with 403s for a wrong kind of token (zone-events ingest token, platform identity), so for them only the text "Kein Eigentümer dieser Zone." (or "Not an owner of this zone." with Accept-Language en) counts. Every other 403 must stay an error so a misconfigured token never empties the state.
 func isNotOwner(status int, body []byte) bool {
 	if status != http.StatusForbidden {
 		return false
 	}
 	var b apiErrorBody
 	_ = json.Unmarshal(body, &b)
+	if b.Code == "not_owner" {
+		return true
+	}
 	t := strings.ToLower(b.text())
 	return strings.Contains(t, "kein eigentümer") || strings.Contains(t, "not an owner")
 }

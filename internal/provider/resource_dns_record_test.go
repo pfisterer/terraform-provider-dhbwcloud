@@ -313,3 +313,63 @@ func TestRecordWrongTokenKeepsStateAndNeverSkipsDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordDestroySkipsTheDeleteWhenTheOwnValueIsGone(t *testing.T) {
+	// The own value was replaced outside (or destroy runs without refresh): the set now belongs to somebody else and must stay.
+	f, h := newRecordFake(t)
+	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
+	f.mu.Lock()
+	f.records = []fakeRecord{{"www.lab.example.org.", "A", "192.0.2.77", 300}}
+	f.mu.Unlock()
+	ds := h.destroy(st)
+	if hasError(ds) || !strings.Contains(warnText(ds), "nicht mehr") || !strings.Contains(warnText(ds), "192.0.2.77") {
+		t.Fatalf("want a warning naming the value that stays, got %s", diagText(ds))
+	}
+	if strings.Contains(f.callList(), "records/delete") {
+		t.Errorf("the set of somebody else was deleted: %s", f.callList())
+	}
+	if recs := f.recordsNow(); len(recs) != 1 || recs[0].Value != "192.0.2.77" {
+		t.Errorf("records: %v", recs)
+	}
+}
+
+func TestRecordNameSpellingChangeIsNoReplacementAndNoWrite(t *testing.T) {
+	f, h := newRecordFake(t)
+	st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
+	for _, name := range []string{"WWW", "www.lab.example.org."} {
+		pr, ds := h.plan(st, recCfg(name, "A", "192.0.2.10"))
+		if hasError(ds) || len(pr.RequiresReplace) != 0 {
+			t.Fatalf("%s: the same name in another spelling must not replace: %v %s", name, pr.RequiresReplace, diagText(ds))
+		}
+	}
+	before := len(f.calls)
+	out, ds := h.apply(st, recCfg("WWW", "A", "192.0.2.10"))
+	if hasError(ds) || h.attr(out, "name") != "WWW" || h.attr(out, "id") != "lab.example.org/WWW/A/192.0.2.10" {
+		t.Fatalf("update: %s name=%s id=%s", diagText(ds), h.attr(out, "name"), h.attr(out, "id"))
+	}
+	f.mu.Lock()
+	after := f.calls[before:]
+	f.mu.Unlock()
+	for _, c := range after {
+		if strings.HasPrefix(c, "POST") || strings.HasPrefix(c, "DELETE") {
+			t.Errorf("a spelling change must not write: %v", after)
+		}
+	}
+	// Another name still replaces.
+	if pr, _ := h.plan(out, recCfg("web", "A", "192.0.2.10")); len(pr.RequiresReplace) == 0 {
+		t.Error("another name must replace")
+	}
+}
+
+func TestRecordTTLUpperBound(t *testing.T) {
+	_, h := newRecordFake(t)
+	cfg := recCfg("www", "A", "192.0.2.10")
+	cfg["ttl"] = 2147483648
+	if _, ds := h.apply(h.null(), cfg); !hasError(ds) {
+		t.Error("ttl above 2147483647 should be rejected at plan time")
+	}
+	cfg["ttl"] = 2147483647
+	if _, ds := h.apply(h.null(), cfg); hasError(ds) {
+		t.Errorf("ttl 2147483647 is valid: %s", diagText(ds))
+	}
+}

@@ -40,6 +40,8 @@ type fakeDNS struct {
 	// zoneGetStatus and zoneGetText, when set, make GET /v1/zones/{zone} answer that status with that text (a wrong kind of token, an expired token).
 	zoneGetStatus int
 	zoneGetText   string
+	// zoneGetCode is the code of that answer, forbidden when empty (as older servers answer every 403).
+	zoneGetCode string
 }
 
 func newFakeDNS(t *testing.T) *fakeDNS {
@@ -90,7 +92,11 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 		reply(201, map[string]any{"success": map[string]any{"zone": zone, "zone_keys": keys}})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/zones/"):
 		if f.zoneGetStatus != 0 {
-			reply(f.zoneGetStatus, map[string]any{"error": f.zoneGetText, "code": "forbidden"})
+			code := f.zoneGetCode
+			if code == "" {
+				code = "forbidden"
+			}
+			reply(f.zoneGetStatus, map[string]any{"error": f.zoneGetText, "code": code})
 			return
 		}
 		if f.zoneForbidden {
@@ -553,5 +559,17 @@ func TestZoneReadEnglishNotOwnerAlsoRemoves(t *testing.T) {
 	out, ds := h.refresh(st)
 	if hasError(ds) || !out.IsNull() {
 		t.Fatalf("want removal, null=%v %s", out.IsNull(), diagText(ds))
+	}
+}
+
+func TestZoneReadNotOwnerCodeRemovesWhateverTheText(t *testing.T) {
+	// A server with the code not_owner is recognised by the code, so a reworded or translated text does not turn the removal into an error.
+	f := newFakeDNS(t)
+	h := newDNSHarness(t, f.URL, zoneType)
+	st, _ := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
+	f.zoneGetStatus, f.zoneGetText, f.zoneGetCode = 403, "Diese Zone ist nicht deine.", "not_owner"
+	out, ds := h.refresh(st)
+	if hasError(ds) || !out.IsNull() || !strings.Contains(warnText(ds), "lab.example.org") {
+		t.Fatalf("want removal with a warning, null=%v %s", out.IsNull(), diagText(ds))
 	}
 }
