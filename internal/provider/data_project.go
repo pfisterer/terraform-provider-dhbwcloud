@@ -61,7 +61,7 @@ func (d *projectDataSource) Schema(_ context.Context, _ datasource.SchemaRequest
 			"owner":               schema.StringAttribute{Computed: true, Description: "Eigentümer des Projekts."},
 			"budget_ids":          schema.ListAttribute{Computed: true, ElementType: types.StringType, Description: "IDs der Budgets, die das Projekt finanzieren."},
 			"termination_date":    schema.StringAttribute{Computed: true, Description: "Enddatum des Projekts."},
-			"limits":              schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Zugeteilte Ressourcen (Ressource zu Menge)."},
+			"limits":              schema.MapAttribute{Computed: true, ElementType: types.Int64Type, Description: "Zugeteilte Ressourcen (Ressource zu Menge), z. B. cores, ram (GB) und storage (GB); die Schlüssel sind die IDs der Ressourcen im Portal."},
 		},
 	}
 }

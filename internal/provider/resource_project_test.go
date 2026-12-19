@@ -33,6 +33,8 @@ type fakeProjects struct {
 	rejectOnGet      bool
 	noBinding        bool
 	failGets         bool
+	// deleteOff refuses release with delete: true with 409, as an instance where deleting projects for good is switched off does.
+	deleteOff bool
 }
 
 func newFakeProjects(t *testing.T) *fakeProjects {
@@ -111,6 +113,9 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 			if body["limit"] != nil {
 				p["allocations"].([]node)[0]["limit"] = body["limit"]
 			}
+			if body["termination_date"] != nil {
+				p["termination_date"] = body["termination_date"]
+			}
 		} else if f.changePending {
 			// Like the server: the project stays approved with its granted limit, the request waits on the allocation.
 			alloc["status"] = "change_pending"
@@ -145,6 +150,10 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 		f.nodes["p1"]["status"] = "rejected"
 		reply(200, node{"id": "a1", "kind": "allocation", "status": "ended"})
 	case key == "POST /v1/nodes/p1/release":
+		if f.deleteOff && body["delete"] == true {
+			reply(409, node{"error": "Projekte lassen sich hier nicht endgültig löschen.", "code": "conflict"})
+			return
+		}
 		if f.releaseStatus != 200 {
 			reply(f.releaseStatus, node{"error": "Im Status \"pending\" lässt sich das Projekt nicht löschen.", "code": "conflict"})
 			return
@@ -225,8 +234,8 @@ func (h *resHarness) dyn(vt tftypes.Type, v tftypes.Value) *tfprotov6.DynamicVal
 
 const projType = "dhbwcloud_project"
 
-// apply plans and applies cfg on top of prior (a null value creates). It returns the new state (null after destroy) and all diagnostics of plan and apply.
-func (h *resHarness) apply(prior tftypes.Value, cfg map[string]any) (tftypes.Value, []*tfprotov6.Diagnostic) {
+// plan plans cfg on top of prior the way the core does (the proposed new state takes computed values from prior where the configuration leaves them null).
+func (h *resHarness) plan(prior tftypes.Value, cfg map[string]any) *tfprotov6.PlanResourceChangeResponse {
 	vt := h.typ(projType)
 	config := val(h.t, vt, cfg)
 	proposed := map[string]tftypes.Value{}
@@ -250,6 +259,15 @@ func (h *resHarness) apply(prior tftypes.Value, cfg map[string]any) (tftypes.Val
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	return pr
+}
+
+// apply plans and applies cfg on top of prior (a null value creates). It returns the new state (null after destroy) and all diagnostics of plan and apply.
+func (h *resHarness) apply(prior tftypes.Value, cfg map[string]any) (tftypes.Value, []*tfprotov6.Diagnostic) {
+	vt := h.typ(projType)
+	config := val(h.t, vt, cfg)
+	ctx := context.Background()
+	pr := h.plan(prior, cfg)
 	if hasError(pr.Diagnostics) {
 		return prior, pr.Diagnostics
 	}
@@ -314,7 +332,7 @@ func warnText(ds []*tfprotov6.Diagnostic) string {
 }
 
 func baseCfg(extra map[string]any) map[string]any {
-	c := map[string]any{"name": "Lab", "parent_id": "b1", "limits": map[string]any{"cores": 8, "ram_gb": 16}, "reason": "Praktikum"}
+	c := map[string]any{"name": "Lab", "parent_id": "b1", "limits": map[string]any{"cores": 8, "ram": 16}, "reason": "Praktikum"}
 	for k, v := range extra {
 		c[k] = v
 	}
@@ -344,7 +362,7 @@ func TestProjectCreateWaitsUntilApprovedAndSetsKeystoneID(t *testing.T) {
 	if body["kind"] != "project" || body["name"] != "Lab" || body["parent_id"] != "b1" || body["reason"] != "Praktikum" {
 		t.Errorf("create body = %v", body)
 	}
-	if lim, _ := body["limit"].(map[string]any); lim["cores"] != float64(8) || lim["ram_gb"] != float64(16) {
+	if lim, _ := body["limit"].(map[string]any); lim["cores"] != float64(8) || lim["ram"] != float64(16) {
 		t.Errorf("limit = %v", body["limit"])
 	}
 	if strings.Count(f.callList(), "POST /v1/nodes") != 1 {
@@ -478,7 +496,7 @@ func TestProjectUpdateLimitsUsesRequestChangeAndWarnsWhenPending(t *testing.T) {
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(nil))
 	f.changePending = true
-	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}, "reason": "mehr Kerne"}))
+	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram": 16}, "reason": "mehr Kerne"}))
 	if hasError(ds) {
 		t.Fatalf("a pending change must not be an error: %s", diagText(ds))
 	}
@@ -504,7 +522,7 @@ func TestProjectUpdateLimitsUsesRequestChangeAndWarnsWhenPending(t *testing.T) {
 	if num(t, limits["cores"]) != 16 {
 		t.Errorf("refresh should show the requested limit while the change waits, got %v", limits)
 	}
-	if _, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}, "reason": "mehr Kerne"})); hasError(ds) {
+	if _, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram": 16}, "reason": "mehr Kerne"})); hasError(ds) {
 		t.Fatal(diagText(ds))
 	}
 	if n := strings.Count(f.callList(), "request-change"); n != 1 {
@@ -534,7 +552,7 @@ func TestProjectWaitingEndDateChangeIsReadBackFromThePendingChange(t *testing.T)
 
 func TestProjectImportThenLimitsChangeKeepsServerDefaults(t *testing.T) {
 	f := newFakeProjects(t)
-	f.nodes["p1"] = proj("p1", "Lab", node{"funding_budget_ids": []string{"b1"}, "limit": map[string]any{"cores": 8, "ram_gb": 16, "ws-profile-gpu": 1}, "bindings": approvedBinding()})
+	f.nodes["p1"] = proj("p1", "Lab", node{"funding_budget_ids": []string{"b1"}, "limit": map[string]any{"cores": 8, "ram": 16, "ws-profile-gpu": 1}, "bindings": approvedBinding()})
 	h := newResHarness(t, f.URL)
 	vt := h.typ(projType)
 	ir, err := h.srv.ImportResourceState(context.Background(), &tfprotov6.ImportResourceStateRequest{TypeName: projType, ID: "p1"})
@@ -546,7 +564,7 @@ func TestProjectImportThenLimitsChangeKeepsServerDefaults(t *testing.T) {
 	if hasError(ds) {
 		t.Fatal(diagText(ds))
 	}
-	if _, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}})); hasError(ds) {
+	if _, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram": 16}})); hasError(ds) {
 		t.Fatal(diagText(ds))
 	}
 	lim, _ := f.bodies["POST /v1/nodes/p1/request-change"]["limit"].(map[string]any)
@@ -583,7 +601,7 @@ func TestProjectUpdateLimitsApprovedAtOnceNoWarning(t *testing.T) {
 	f := newFakeProjects(t)
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(nil))
-	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 4, "ram_gb": 16}, "termination_date": "2027-06-30"}))
+	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 4, "ram": 16}, "termination_date": "2027-06-30"}))
 	if hasError(ds) || warnText(ds) != "" {
 		t.Fatalf("diagnostics: %s", diagText(ds))
 	}
@@ -720,8 +738,8 @@ func TestProjectUpdateLimitsKeepsKeysTheConfigNeverNamed(t *testing.T) {
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(nil))
 	// The server added a default availability when it created the project.
-	f.nodes["p1"]["limit"] = map[string]any{"cores": 8, "ram_gb": 16, "ws-profile-gpu": 1}
-	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}}))
+	f.nodes["p1"]["limit"] = map[string]any{"cores": 8, "ram": 16, "ws-profile-gpu": 1}
+	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram": 16}}))
 	if hasError(ds) {
 		t.Fatal(diagText(ds))
 	}
@@ -735,7 +753,7 @@ func TestProjectUpdateLimitsKeepsKeysTheConfigNeverNamed(t *testing.T) {
 		t.Fatal(diagText(ds))
 	}
 	lim, _ = f.bodies["POST /v1/nodes/p1/request-change"]["limit"].(map[string]any)
-	if lim["ram_gb"] != float64(16) || lim["ws-profile-gpu"] != float64(1) {
+	if lim["ram"] != float64(16) || lim["ws-profile-gpu"] != float64(1) {
 		t.Errorf("limit = %v", lim)
 	}
 }
@@ -783,7 +801,7 @@ func TestProjectRefreshIgnoresLimitKeysTheServerAdded(t *testing.T) {
 	f := newFakeProjects(t)
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(nil))
-	f.nodes["p1"]["limit"] = map[string]int{"cores": 8, "ram_gb": 16, "feature_x": 1}
+	f.nodes["p1"]["limit"] = map[string]int{"cores": 8, "ram": 16, "feature_x": 1}
 	st, _ = h.refresh(st)
 	var limits map[string]tftypes.Value
 	_ = attrs(t, st)["limits"].As(&limits)
@@ -826,12 +844,12 @@ func TestProjectTwoWaitingChangesOfDifferentAttributesDoNotDropEachOther(t *test
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(map[string]any{"termination_date": "2027-03-31"}))
 	f.changePending = true
-	cfg1 := baseCfg(map[string]any{"termination_date": "2027-03-31", "limits": map[string]any{"cores": 16, "ram_gb": 16}})
+	cfg1 := baseCfg(map[string]any{"termination_date": "2027-03-31", "limits": map[string]any{"cores": 16, "ram": 16}})
 	st, ds := h.apply(st, cfg1)
 	if hasError(ds) {
 		t.Fatal(diagText(ds))
 	}
-	cfg2 := baseCfg(map[string]any{"termination_date": "2027-09-30", "limits": map[string]any{"cores": 16, "ram_gb": 16}})
+	cfg2 := baseCfg(map[string]any{"termination_date": "2027-09-30", "limits": map[string]any{"cores": 16, "ram": 16}})
 	st, ds = h.apply(st, cfg2)
 	if hasError(ds) {
 		t.Fatal(diagText(ds))
@@ -857,7 +875,7 @@ func TestProjectTwoWaitingChangesOfDifferentAttributesDoNotDropEachOther(t *test
 func TestProjectRemovingALimitKeyFilesNoEmptyRequest(t *testing.T) {
 	f := newFakeProjects(t)
 	h := newResHarness(t, f.URL)
-	st, _ := h.apply(h.null(), baseCfg(map[string]any{"limits": map[string]any{"cores": 8, "ram_gb": 16, "extra": 1}}))
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"limits": map[string]any{"cores": 8, "ram": 16, "extra": 1}}))
 	st, ds := h.apply(st, baseCfg(nil))
 	if hasError(ds) {
 		t.Fatal(diagText(ds))
@@ -869,5 +887,143 @@ func TestProjectRemovingALimitKeyFilesNoEmptyRequest(t *testing.T) {
 	_ = attrs(t, st)["limits"].As(&limits)
 	if len(limits) != 2 {
 		t.Errorf("state limits = %v", limits)
+	}
+}
+
+// planned returns the planned value of attribute name.
+func planned(t *testing.T, h *resHarness, pr *tfprotov6.PlanResourceChangeResponse, name string) tftypes.Value {
+	t.Helper()
+	v, err := pr.PlannedState.Unmarshal(h.typ(projType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return attrs(t, v)[name]
+}
+
+func TestProjectUpdateKeepsTheKeystoneIDAndMembersInThePlan(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(nil))
+	f.nodes["p1"]["authorized_users"] = []node{{"token": "user:a@dhbw.de", "role": "member"}}
+	st, _ = h.refresh(st)
+	for name, cfg := range map[string]map[string]any{
+		"rename":       baseCfg(map[string]any{"name": "Lab 2"}),
+		"limit change": baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram": 16}}),
+	} {
+		pr := h.plan(st, cfg)
+		if hasError(pr.Diagnostics) {
+			t.Fatal(diagText(pr.Diagnostics))
+		}
+		if ks := planned(t, h, pr, "keystone_project_id"); !ks.IsKnown() || str(t, ks) != "ks-1" {
+			t.Errorf("%s: keystone_project_id must stay known (references would be replaced), planned %v", name, ks)
+		}
+		if ms := planned(t, h, pr, "members"); !ms.IsKnown() || ms.IsNull() {
+			t.Errorf("%s: members not configured must keep the state, planned %v", name, ms)
+		}
+	}
+	// The apply agrees with the plan.
+	if _, ds := h.apply(st, baseCfg(map[string]any{"name": "Lab 2"})); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+}
+
+func TestProjectEmptyKeystoneIDStaysUnknownOnUpdate(t *testing.T) {
+	// A project that still waits may be approved between plan and apply; its id must be able to arrive.
+	f := newFakeProjects(t)
+	f.createStatus = "pending"
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"wait_for_active": false}))
+	pr := h.plan(st, baseCfg(map[string]any{"wait_for_active": false, "name": "Lab 2"}))
+	if ks := planned(t, h, pr, "keystone_project_id"); ks.IsKnown() {
+		t.Errorf("an empty keystone_project_id must stay unknown on an update, planned %v", ks)
+	}
+}
+
+func TestProjectTerminationDateMustBeADate(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	vt := h.typ(projType)
+	for date, ok := range map[string]bool{"2027-03-31": true, "2027-03-31T00:00:00Z": false, "31.03.2027": false, "2027-3-31": false} {
+		cfg := h.dyn(vt, val(t, vt, baseCfg(map[string]any{"termination_date": date})))
+		vr, err := h.srv.ValidateResourceConfig(context.Background(), &tfprotov6.ValidateResourceConfigRequest{TypeName: projType, Config: cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasError(vr.Diagnostics) == ok {
+			t.Errorf("%q: valid=%v, diagnostics %q", date, ok, diagText(vr.Diagnostics))
+		}
+	}
+}
+
+func TestProjectChangeRequestCarriesOnlyWhatDiffersFromTheGrant(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"termination_date": "2027-03-31"}))
+	// End only: the unchanged limit stays out (it would switch off "always the maximum" and show "X → X").
+	st, ds := h.apply(st, baseCfg(map[string]any{"termination_date": "2027-06-30"}))
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	b := f.bodies["POST /v1/nodes/p1/request-change"]
+	if b["termination_date"] != "2027-06-30" || b["limit"] != nil {
+		t.Errorf("end-only change body = %v", b)
+	}
+	// Limit only: the unchanged end stays out.
+	if _, ds := h.apply(st, baseCfg(map[string]any{"termination_date": "2027-06-30", "limits": map[string]any{"cores": 4, "ram": 16}})); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	b = f.bodies["POST /v1/nodes/p1/request-change"]
+	if lim, _ := b["limit"].(map[string]any); lim["cores"] != float64(4) || b["termination_date"] != nil {
+		t.Errorf("limit-only change body = %v", b)
+	}
+	if n := strings.Count(f.callList(), "request-change"); n != 2 {
+		t.Errorf("want two request-changes, got %d", n)
+	}
+}
+
+func TestProjectChangeOfTheEndOfAWaitingProjectIsReadBack(t *testing.T) {
+	f := newFakeProjects(t)
+	f.createStatus = "pending"
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(map[string]any{"wait_for_active": false, "termination_date": "2027-03-31"}))
+	cfg := baseCfg(map[string]any{"wait_for_active": false, "termination_date": "2027-09-30"})
+	st, ds := h.apply(st, cfg)
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	if b := f.bodies["POST /v1/nodes/p1/request-change"]; b["termination_date"] != "2027-09-30" || b["limit"] != nil {
+		t.Errorf("change body = %v", b)
+	}
+	st, _ = h.refresh(st)
+	if got := str(t, attrs(t, st)["termination_date"]); got != "2027-09-30" {
+		t.Errorf("termination_date = %q", got)
+	}
+	h.apply(st, cfg)
+	if n := strings.Count(f.callList(), "request-change"); n != 1 {
+		t.Errorf("want one request-change in total, got %d", n)
+	}
+}
+
+func TestProjectDestroyWhereDeletionIsOffFallsBackToReleaseWithWarning(t *testing.T) {
+	f := newFakeProjects(t)
+	f.deleteOff = true
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(nil))
+	ds := h.destroy(st)
+	if hasError(ds) || !strings.Contains(warnText(ds), "nur freigegeben") {
+		t.Fatalf("want a warning that the project was only released, got %s", diagText(ds))
+	}
+	if n := strings.Count(f.callList(), "POST /v1/nodes/p1/release"); n != 2 || f.bodies["POST /v1/nodes/p1/release"]["delete"] == true || f.nodes["p1"]["status"] != "released" {
+		t.Errorf("calls %s, last body %v, status %v", f.callList(), f.bodies["POST /v1/nodes/p1/release"], f.nodes["p1"]["status"])
+	}
+}
+
+func TestProjectDestroyConflictOfAnotherKindStaysAnError(t *testing.T) {
+	f := newFakeProjects(t)
+	f.releaseStatus = 409
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(nil))
+	if ds := h.destroy(st); !hasError(ds) || !strings.Contains(diagText(ds), "Konflikt") {
+		t.Fatalf("want the conflict of the plain release as an error, got %s", diagText(ds))
 	}
 }

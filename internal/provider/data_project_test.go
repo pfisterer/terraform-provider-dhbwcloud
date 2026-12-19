@@ -165,7 +165,7 @@ func TestProjectByNameUnique(t *testing.T) {
 		node{"id": "b1", "name": "beta", "kind": "budget"},
 		proj("p2", "beta", node{
 			"status": "approved", "termination_date": "2027-06-30", "funding_budget_ids": []string{"b1", "b2"},
-			"limit":    map[string]int{"cores": 8, "ram_gb": 32},
+			"limit":    map[string]int{"cores": 8, "ram": 32},
 			"bindings": map[string]any{"openstack": map[string]any{"external_id": "ks-123"}},
 		}),
 		proj("p3", "gamma", nil),
@@ -188,7 +188,7 @@ func TestProjectByNameUnique(t *testing.T) {
 	}
 	var limits map[string]tftypes.Value
 	_ = m["limits"].As(&limits)
-	if len(limits) != 2 || num(t, limits["cores"]) != 8 || num(t, limits["ram_gb"]) != 32 {
+	if len(limits) != 2 || num(t, limits["cores"]) != 8 || num(t, limits["ram"]) != 32 {
 		t.Errorf("limits = %v", limits)
 	}
 }
