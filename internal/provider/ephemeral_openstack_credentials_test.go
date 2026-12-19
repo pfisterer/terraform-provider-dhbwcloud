@@ -28,6 +28,7 @@ type fakeOSMgt struct {
 	mu           sync.Mutex
 	reqs         []recorded
 	configBody   string
+	yaml         string
 	deleteStatus int
 }
 
@@ -35,12 +36,13 @@ func newFakeOSMgt(t *testing.T) *fakeOSMgt {
 	f := &fakeOSMgt{
 		configBody:   `{"openstackCredentials":{"maxTtlHours":24,"authUrl":"https://keystone.example/v3","region":"RegionOne"}}`,
 		deleteStatus: http.StatusNoContent,
+		yaml:         cloudsYAML,
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.reqs = append(f.reqs, recorded{r.Method, r.URL.Path, string(b)})
-		cfg, del := f.configBody, f.deleteStatus
+		cfg, del, y := f.configBody, f.deleteStatus, f.yaml
 		f.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer os_mgt_test" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -54,7 +56,7 @@ func newFakeOSMgt(t *testing.T) *fakeOSMgt {
 			w.WriteHeader(http.StatusCreated)
 			out, _ := json.Marshal(map[string]any{
 				"credentials": []map[string]any{{"id": "cred-1", "name": "opentofu-abc", "node_id": "n1", "expires_at": "2026-12-19T14:00:00Z"}},
-				"clouds_yaml": cloudsYAML,
+				"clouds_yaml": y,
 			})
 			_, _ = w.Write(out)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/openstack-credentials/"):
@@ -396,5 +398,73 @@ func TestEphemeralCreateErrorsAreMapped(t *testing.T) {
 	r := h.open(h.config("n", nil, nil))
 	if !hasError(r.Diagnostics) || !strings.Contains(r.Diagnostics[0].Summary, "Token ungültig") {
 		t.Errorf("diagnostics: %v", r.Diagnostics)
+	}
+}
+
+func TestEphemeralMalformedCloudsYAMLNeverLeaksSecretAndDeletes(t *testing.T) {
+	for name, y := range map[string]string{
+		"malformed":   "clouds:\n  demo:\n    auth:\n      application_credential_secret: TOPSECRET\n      : [broken\n    - x: {\n",
+		"no match":    "clouds:\n  demo:\n    auth:\n      application_credential_id: other\n      application_credential_secret: TOPSECRET\n",
+		"wrong shape": "clouds: TOPSECRET\napplication_credential_secret: TOPSECRET\n  bad",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeOSMgt(t)
+			f.yaml = y
+			h := newHarness(t, f.URL, "os_mgt_test")
+			r := h.open(h.config("n", nil, nil))
+			if !hasError(r.Diagnostics) {
+				t.Fatalf("no error: %v", r.Diagnostics)
+			}
+			if strings.Contains(diagText(r.Diagnostics), "TOPSECRET") {
+				t.Errorf("secret in diagnostics: %s", diagText(r.Diagnostics))
+			}
+			if f.count("DELETE", "/v1/openstack-credentials/cred-1") != 1 {
+				t.Errorf("credential not deleted: %+v", f.reqs)
+			}
+		})
+	}
+}
+
+func TestEphemeralPicksMatchingEntryOfSeveral(t *testing.T) {
+	f := newFakeOSMgt(t)
+	f.yaml = "clouds:\n  a:\n    auth:\n      application_credential_id: other\n      application_credential_secret: wrong\n  b:\n    auth:\n      application_credential_id: cred-1\n      application_credential_secret: right\n"
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	if hasError(r.Diagnostics) {
+		t.Fatal(r.Diagnostics)
+	}
+	if got := str(t, h.result(r)["application_credential_secret"]); got != "right" {
+		t.Errorf("secret = %q", got)
+	}
+}
+
+func TestEphemeralCleanupFailureWarnsWithID(t *testing.T) {
+	f := newFakeOSMgt(t)
+	f.yaml = "nonsense"
+	f.deleteStatus = http.StatusInternalServerError
+	h := newHarness(t, f.URL, "os_mgt_test")
+	r := h.open(h.config("n", nil, nil))
+	if !hasError(r.Diagnostics) || !strings.Contains(diagText(r.Diagnostics), "cred-1") {
+		t.Errorf("diagnostics: %v", r.Diagnostics)
+	}
+}
+
+func TestEphemeralTTLAboveServerLimit(t *testing.T) {
+	f := newFakeOSMgt(t)
+	f.configBody = `{"openstackCredentials":{"maxTtlHours":4,"authUrl":"https://k/v3","region":"R"}}`
+	h := newHarness(t, f.URL, "os_mgt_test")
+	ttl := int64(6)
+	r := h.open(h.config("n", &ttl, nil))
+	if !hasError(r.Diagnostics) || f.count("POST", "/v1/openstack-credentials") != 0 {
+		t.Errorf("diagnostics: %v", r.Diagnostics)
+	}
+}
+
+func TestEphemeralCloseWithoutPrivateDataIsWarning(t *testing.T) {
+	f := newFakeOSMgt(t)
+	h := newHarness(t, f.URL, "os_mgt_test")
+	ds := h.close(nil)
+	if hasError(ds) {
+		t.Errorf("diagnostics: %v", ds)
 	}
 }

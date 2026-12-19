@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/goccy/go-yaml"
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral/schema"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osmgt "github.com/pfisterer/openstack-management-api/client-go"
@@ -127,27 +129,46 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 	if m.Name.IsNull() || m.Name.IsUnknown() || name == "" {
 		name = defaultCredentialName
 	}
+	if info.MaxTtlHours != nil && *info.MaxTtlHours > 0 && ttl > *info.MaxTtlHours {
+		resp.Diagnostics.AddAttributeError(path.Root("ttl_hours"), "Laufzeit zu lang", fmt.Sprintf("Diese DHBW-Cloud-Instanz erlaubt höchstens %d Stunden Laufzeit, angefragt sind %d.", *info.MaxTtlHours, ttl))
+		return
+	}
 	nodeIDs := []string{m.ProjectID.ValueString()}
 	r, err := e.clients.OSMgt.CreateOpenStackCredentialsWithResponse(ctx, osmgt.CreateOpenStackCredentialsJSONRequestBody{NodeIds: &nodeIDs, Name: &name, ExpiresInHours: &ttl})
 	if err != nil {
 		resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
 		return
 	}
-	if r.JSON201 == nil || r.JSON201.Credentials == nil || len(*r.JSON201.Credentials) != 1 || (*r.JSON201.Credentials)[0].Id == nil {
-		if r.JSON201 != nil {
-			resp.Diagnostics.AddError("Unerwartete Antwort von os-mgt", "Die Antwort enthält nicht genau eine Zugangsdaten-ID.")
-			return
-		}
+	if r.JSON201 == nil {
 		resp.Diagnostics.Append(APIError("os-mgt", r.StatusCode(), r.Body))
 		return
 	}
+	// From here on credentials exist on the server; Close only runs after a successful Open, so every failure below deletes them right away.
+	var ids []string
+	if r.JSON201.Credentials != nil {
+		for _, c := range *r.JSON201.Credentials {
+			if c.Id != nil {
+				ids = append(ids, *c.Id)
+			}
+		}
+	}
+	fail := func(d diag.Diagnostic) {
+		resp.Diagnostics.Append(d)
+		for _, id := range ids {
+			if err := e.delete(ctx, id); err != nil {
+				resp.Diagnostics.AddWarning("OpenStack-Zugangsdaten nicht gelöscht", fmt.Sprintf("Die Zugangsdaten %s konnten nicht wieder gelöscht werden und laufen erst zum Ablaufzeitpunkt ab: %s", id, err))
+			}
+		}
+	}
+	if len(ids) != 1 || len(*r.JSON201.Credentials) != 1 {
+		fail(diag.NewErrorDiagnostic("Unerwartete Antwort von os-mgt", "Die Antwort enthält nicht genau eine Zugangsdaten-ID."))
+		return
+	}
 	cred := (*r.JSON201.Credentials)[0]
-	id := *cred.Id
-	// From here on the credential exists on the server; Close only runs after a successful Open, so a failure below deletes the credential right away.
+	id := ids[0]
 	secret, err := secretFromCloudsYAML(deref(r.JSON201.CloudsYaml), id)
 	if err != nil {
-		e.deleteBestEffort(ctx, id)
-		resp.Diagnostics.AddError("Unerwartete Antwort von os-mgt", err.Error())
+		fail(diag.NewErrorDiagnostic("Unerwartete Antwort von os-mgt", err.Error()))
 		return
 	}
 
@@ -156,21 +177,22 @@ func (e *openStackCredentialsEphemeral) Open(ctx context.Context, req ephemeral.
 	m.ApplicationCredentialID = types.StringValue(id)
 	m.ApplicationCredentialSecret = types.StringValue(secret)
 	m.ExpiresAt = types.StringValue(deref(cred.ExpiresAt))
-	resp.Diagnostics.Append(resp.Result.Set(ctx, &m)...)
-	if resp.Diagnostics.HasError() {
-		e.deleteBestEffort(ctx, id)
+	idJSON, _ := json.Marshal(id)
+	if d := resp.Private.SetKey(ctx, privateCredentialID, idJSON); d.HasError() {
+		fail(d.Errors()[0])
 		return
 	}
-	idJSON, _ := json.Marshal(id)
-	resp.Diagnostics.Append(resp.Private.SetKey(ctx, privateCredentialID, idJSON)...)
+	if d := resp.Result.Set(ctx, &m); d.HasError() {
+		fail(d.Errors()[0])
+		return
+	}
 }
 
 // Close deletes the credential Open created. It never fails the run: the credential expires on its own, so a failed deletion is only a warning.
 func (e *openStackCredentialsEphemeral) Close(ctx context.Context, req ephemeral.CloseRequest, resp *ephemeral.CloseResponse) {
 	raw, d := req.Private.GetKey(ctx, privateCredentialID)
-	resp.Diagnostics.Append(d...)
 	var id string
-	if len(raw) == 0 || json.Unmarshal(raw, &id) != nil || id == "" {
+	if d.HasError() || len(raw) == 0 || json.Unmarshal(raw, &id) != nil || id == "" {
 		resp.Diagnostics.AddWarning("OpenStack-Zugangsdaten nicht gelöscht", "Die ID der Zugangsdaten ist nicht bekannt, deshalb wurden sie nicht gelöscht. Sie laufen von selbst ab.")
 		return
 	}
@@ -194,9 +216,8 @@ func (e *openStackCredentialsEphemeral) delete(ctx context.Context, id string) e
 	return nil
 }
 
-func (e *openStackCredentialsEphemeral) deleteBestEffort(ctx context.Context, id string) {
-	_ = e.delete(ctx, id)
-}
+// errCloudsYAML is all that is ever said about a clouds.yaml that cannot be used: nothing of its content may reach a diagnostic.
+var errCloudsYAML = errors.New("Die Antwort von os-mgt enthält kein lesbares Geheimnis zur neuen Application Credential. Sie wurde wieder gelöscht; versuche es erneut.")
 
 // secretFromCloudsYAML takes the secret of credential id out of the clouds.yaml the server returns: the credential list itself never carries secrets.
 func secretFromCloudsYAML(doc, id string) (string, error) {
@@ -208,15 +229,16 @@ func secretFromCloudsYAML(doc, id string) (string, error) {
 			} `yaml:"auth"`
 		} `yaml:"clouds"`
 	}
-	if err := yaml.Unmarshal([]byte(doc), &f); err != nil {
-		return "", fmt.Errorf("clouds.yaml nicht lesbar: %w", err)
+	// The parser's error quotes the source lines around the failing token, which can be the secret, so it is dropped here and never reaches a diagnostic or log.
+	if yaml.Unmarshal([]byte(doc), &f) != nil {
+		return "", errCloudsYAML
 	}
 	for _, c := range f.Clouds {
 		if c.Auth.ID == id && c.Auth.Secret != "" {
 			return c.Auth.Secret, nil
 		}
 	}
-	return "", fmt.Errorf("clouds.yaml enthält kein Geheimnis zur Zugangsdaten-ID %s", id)
+	return "", errCloudsYAML
 }
 
 func deref(s *string) string {
