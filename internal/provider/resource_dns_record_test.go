@@ -293,3 +293,23 @@ func TestRecordImportNormalisesAndValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordWrongTokenKeepsStateAndNeverSkipsDelete(t *testing.T) {
+	for _, w := range wrongAnswers {
+		t.Run(w.name, func(t *testing.T) {
+			f, h := newRecordFake(t)
+			st, _ := h.apply(h.null(), recCfg("www", "A", "192.0.2.10"))
+			f.zoneGetStatus, f.zoneGetText = w.status, w.text
+			out, ds := h.refresh(st)
+			if !hasError(ds) || out.IsNull() {
+				t.Fatalf("read: want an error and the state kept, null=%v %s", out.IsNull(), diagText(ds))
+			}
+			if ds := h.destroy(st); !hasError(ds) {
+				t.Fatalf("destroy must fail instead of pretending the record is deleted: %s", diagText(ds))
+			}
+			if _, ds := h.apply(h.null(), recCfg("web", "A", "192.0.2.11")); !hasError(ds) || strings.Contains(diagText(ds), "gehört dir nicht") {
+				t.Fatalf("create: want the API's own error, got %s", diagText(ds))
+			}
+		})
+	}
+}

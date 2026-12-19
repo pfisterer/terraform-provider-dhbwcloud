@@ -173,7 +173,7 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 	case res.StatusCode() == http.StatusNotFound:
 		resp.State.RemoveResource(ctx)
 		return
-	case res.StatusCode() == http.StatusForbidden && !isReadOnly(parseErrBody(res.Body), res.Body):
+	case isNotOwner(res.StatusCode(), res.Body):
 		// The server answers 403 when the caller is no longer an owner of the zone; for this state it is gone.
 		resp.Diagnostics.AddWarning("DNS-Zone nicht mehr zugänglich", fmt.Sprintf("Die Zone %s gehört dir laut DNS-API nicht mehr und wird aus dem State entfernt. Die Zone selbst bleibt bestehen.", st.Name.ValueString()))
 		resp.State.RemoveResource(ctx)
@@ -218,9 +218,13 @@ func (r *dnsZoneResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 }
 
-// parseErrBody decodes an API error body for isReadOnly; an undecodable body gives the zero value.
-func parseErrBody(body []byte) apiErrorBody {
+// isNotOwner reports the one 403 of GET /v1/zones/{zone} that means the zone is no longer the caller's: the server's text "Kein Eigentümer dieser Zone." (or "Not an owner of this zone." with Accept-Language en). Its code is only the generic "forbidden", shared with 403s for a wrong kind of token (zone-events ingest token, platform identity), which must stay errors so a misconfigured token never empties the state.
+func isNotOwner(status int, body []byte) bool {
+	if status != http.StatusForbidden {
+		return false
+	}
 	var b apiErrorBody
 	_ = json.Unmarshal(body, &b)
-	return b
+	t := strings.ToLower(b.text())
+	return strings.Contains(t, "kein eigentümer") || strings.Contains(t, "not an owner")
 }

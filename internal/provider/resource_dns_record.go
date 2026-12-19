@@ -174,7 +174,7 @@ func (r *dnsRecordResource) zoneKey(ctx context.Context, api *dynz.ClientWithRes
 	switch {
 	case res.StatusCode() == http.StatusNotFound:
 		return k, true, nil
-	case res.StatusCode() == http.StatusForbidden && !isReadOnly(parseErrBody(res.Body), res.Body):
+	case isNotOwner(res.StatusCode(), res.Body):
 		// Not an owner (any more): for the record the zone is as good as gone, but say so.
 		return k, true, &errDiag{summary: "DNS-Zone nicht mehr zugänglich", detail: "Die Zone " + zone + " gehört dir laut DNS-API nicht mehr."}
 	case res.StatusCode() != http.StatusOK:

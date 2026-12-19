@@ -37,6 +37,9 @@ type fakeDNS struct {
 	zoneLimit bool
 	// zoneForbidden makes GET /v1/zones/{zone} answer 403 as for a caller who is no longer an owner; listFails makes the record list fail; noKeyOnCreate leaves the key out of the create answer.
 	zoneForbidden, listFails, noKeyOnCreate bool
+	// zoneGetStatus and zoneGetText, when set, make GET /v1/zones/{zone} answer that status with that text (a wrong kind of token, an expired token).
+	zoneGetStatus int
+	zoneGetText   string
 }
 
 func newFakeDNS(t *testing.T) *fakeDNS {
@@ -86,6 +89,10 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(201, map[string]any{"success": map[string]any{"zone": zone, "zone_keys": keys}})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/zones/"):
+		if f.zoneGetStatus != 0 {
+			reply(f.zoneGetStatus, map[string]any{"error": f.zoneGetText, "code": "forbidden"})
+			return
+		}
 		if f.zoneForbidden {
 			reply(403, map[string]any{"error": "Kein Eigentümer dieser Zone.", "code": "forbidden"})
 			return
@@ -509,5 +516,42 @@ func TestZoneCreateWithoutKeyInAnswerStoresNulls(t *testing.T) {
 	st, ds := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
 	if hasError(ds) || h.attr(st, "tsig_key") != "<null>" || h.attr(st, "tsig_key_name") != "<null>" {
 		t.Fatalf("want null key fields and a warning: %s %v", diagText(ds), st)
+	}
+}
+
+// wrongAnswers are the answers of GET /v1/zones/{zone} that must never drop a resource from the state: the zone still exists, the token is the problem.
+var wrongAnswers = []struct {
+	name   string
+	status int
+	text   string
+}{
+	{"ingest token", 403, "Dieses Token darf nur Zonen-Ereignisse einliefern."},
+	{"platform identity", 403, "Plattformdienst nicht konfiguriert."},
+	{"expired token", 401, "Token ungültig."},
+}
+
+func TestZoneReadWrongTokenKeepsStateWithError(t *testing.T) {
+	for _, w := range wrongAnswers {
+		t.Run(w.name, func(t *testing.T) {
+			f := newFakeDNS(t)
+			h := newDNSHarness(t, f.URL, zoneType)
+			st, _ := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
+			f.zoneGetStatus, f.zoneGetText = w.status, w.text
+			out, ds := h.refresh(st)
+			if !hasError(ds) || out.IsNull() || h.attr(out, "tsig_key") != fakeTSIGKey {
+				t.Fatalf("want an error and the state kept, null=%v %s", out.IsNull(), diagText(ds))
+			}
+		})
+	}
+}
+
+func TestZoneReadEnglishNotOwnerAlsoRemoves(t *testing.T) {
+	f := newFakeDNS(t)
+	h := newDNSHarness(t, f.URL, zoneType)
+	st, _ := h.apply(h.null(), map[string]any{"name": "lab.example.org"})
+	f.zoneGetStatus, f.zoneGetText = 403, "Not an owner of this zone."
+	out, ds := h.refresh(st)
+	if hasError(ds) || !out.IsNull() {
+		t.Fatalf("want removal, null=%v %s", out.IsNull(), diagText(ds))
 	}
 }
