@@ -2,10 +2,11 @@ package provider
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
@@ -29,19 +30,26 @@ type Clients struct {
 	osCfg     *osmgt.WebserverConfigResponse
 }
 
-// NewClients builds the API clients of cfg; each authenticates with Authorization: Bearer.
+// httpTimeout bounds every API call, so a hanging API ends the run with an error instead of hanging it until Ctrl-C.
+const httpTimeout = 60 * time.Second
+
+// NewClients builds the API clients of cfg; each authenticates with Authorization: Bearer and gives up on a call after httpTimeout. The message for a missing token names the credentials file that was actually looked at.
 func NewClients(cfg ResolvedConfig) *Clients {
 	c := &Clients{}
+	file := cfg.CredentialsFile
+	if file == "" {
+		file = defaultCredentials
+	}
 	if cfg.OSMgtToken == "" {
-		c.OSMgtErr = errors.New("Für os-mgt ist kein API-Token konfiguriert. Setze das Attribut os_mgt_token, die Umgebungsvariable DHBW_CLOUD_OS_MGT_TOKEN oder trage das Token unter os_mgt in die Zugangsdatei ~/.config/dhbw-cloud/credentials.json ein.")
-	} else if cl, err := osmgt.NewClientWithResponses(cfg.OSMgtURL, osmgt.WithRequestEditorFn(bearer(cfg.OSMgtToken))); err != nil {
+		c.OSMgtErr = fmt.Errorf("Für os-mgt ist kein API-Token konfiguriert. Setze das Attribut os_mgt_token, die Umgebungsvariable DHBW_CLOUD_OS_MGT_TOKEN oder trage das Token unter os_mgt in die Zugangsdatei %s ein.", file)
+	} else if cl, err := osmgt.NewClientWithResponses(cfg.OSMgtURL, osmgt.WithHTTPClient(&http.Client{Timeout: httpTimeout}), osmgt.WithRequestEditorFn(bearer(cfg.OSMgtToken))); err != nil {
 		c.OSMgtErr = err
 	} else {
 		c.OSMgt = cl
 	}
 	if cfg.DNSToken == "" {
-		c.DNSErr = errors.New("Für DNS ist kein API-Token konfiguriert. Setze das Attribut dns_token, die Umgebungsvariable DHBW_CLOUD_DNS_TOKEN oder trage das Token unter dns in die Zugangsdatei ~/.config/dhbw-cloud/credentials.json ein.")
-	} else if cl, err := dynz.NewClientWithResponses(cfg.DNSURL, dynz.WithRequestEditorFn(bearer(cfg.DNSToken))); err != nil {
+		c.DNSErr = fmt.Errorf("Für DNS ist kein API-Token konfiguriert. Setze das Attribut dns_token, die Umgebungsvariable DHBW_CLOUD_DNS_TOKEN oder trage das Token unter dns in die Zugangsdatei %s ein.", file)
+	} else if cl, err := dynz.NewClientWithResponses(cfg.DNSURL, dynz.WithHTTPClient(&http.Client{Timeout: httpTimeout}), dynz.WithRequestEditorFn(bearer(cfg.DNSToken))); err != nil {
 		c.DNSErr = err
 	} else {
 		c.DNS = cl

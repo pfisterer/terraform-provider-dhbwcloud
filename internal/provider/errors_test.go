@@ -39,3 +39,17 @@ func TestAPIError(t *testing.T) {
 		})
 	}
 }
+
+func TestAPIErrorTruncatesALongNonJSONBody(t *testing.T) {
+	page := "<html><body>" + strings.Repeat("Bad Gateway ä ", 200) + "</body></html>"
+	d := APIError("DNS", 502, []byte(page))
+	if n := len([]rune(d.Detail())); n > maxBodyInDiagnostic+20 {
+		t.Errorf("detail has %d characters, want about %d", n, maxBodyInDiagnostic)
+	}
+	if !strings.HasPrefix(d.Detail(), "<html><body>Bad Gateway") || !strings.Contains(d.Detail(), "gekürzt") {
+		t.Errorf("detail = %q", d.Detail())
+	}
+	if short := APIError("DNS", 502, []byte("Bad Gateway")); short.Detail() != "Bad Gateway" {
+		t.Errorf("a short body must stay whole: %q", short.Detail())
+	}
+}

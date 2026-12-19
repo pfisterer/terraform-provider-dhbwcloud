@@ -28,8 +28,8 @@ func APIError(service string, status int, body []byte) diag.Diagnostic {
 	var b apiErrorBody
 	_ = json.Unmarshal(body, &b)
 	text := b.text()
-	if text == "" && json.Valid(body) == false {
-		text = strings.TrimSpace(string(body))
+	if text == "" && !json.Valid(body) {
+		text = truncateBody(strings.TrimSpace(string(body)))
 	}
 
 	switch {
@@ -61,4 +61,16 @@ func detail(service string, status int, text string) string {
 		return fmt.Sprintf("Der Dienst %s hat mit HTTP %d geantwortet.", service, status)
 	}
 	return text
+}
+
+// maxBodyInDiagnostic bounds how much of an answer that is not the APIs' JSON (say the HTML page of a proxy's 502) goes into a diagnostic.
+const maxBodyInDiagnostic = 300
+
+// truncateBody shortens text to maxBodyInDiagnostic characters (runes, so no character is cut in half) and marks the cut.
+func truncateBody(text string) string {
+	r := []rune(text)
+	if len(r) <= maxBodyInDiagnostic {
+		return text
+	}
+	return string(r[:maxBodyInDiagnostic]) + " … (gekürzt)"
 }

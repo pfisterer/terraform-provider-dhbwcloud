@@ -27,9 +27,10 @@ type ProviderModel struct {
 	DNSToken   types.String `tfsdk:"dns_token"`
 }
 
-// ResolvedConfig is what the provider block, the environment and the credentials file add up to; a token stays empty when no source has one.
+// ResolvedConfig is what the provider block, the environment and the credentials file add up to; a token stays empty when no source has one. CredentialsFile is the path of the credentials file that was looked at (whether or not it exists), for messages.
 type ResolvedConfig struct {
 	OSMgtURL, OSMgtToken, DNSURL, DNSToken string
+	CredentialsFile                        string
 }
 
 type credentialsService struct {
@@ -74,6 +75,8 @@ func LoadConfig(attrs ProviderModel, env func(string) string, readFile func(stri
 		OSMgtToken: pick(attrs.OSMgtToken, "DHBW_CLOUD_OS_MGT_TOKEN", file.OSMgt.Token, ""),
 		DNSURL:     pick(attrs.DNSURL, "DHBW_CLOUD_DNS_URL", file.DNS.URL, defaultDNSURL),
 		DNSToken:   pick(attrs.DNSToken, "DHBW_CLOUD_DNS_TOKEN", file.DNS.Token, ""),
+
+		CredentialsFile: path,
 	}, nil
 }
 

@@ -3,10 +3,13 @@ package provider
 import (
 	"errors"
 	"io/fs"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	dynz "github.com/pfisterer/dynamic-zones/client-go"
+	osmgt "github.com/pfisterer/openstack-management-api/client-go"
 )
 
 func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -29,6 +32,10 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasSuffix(got.CredentialsFile, "/.config/dhbw-cloud/credentials.json") {
+		t.Errorf("CredentialsFile = %q", got.CredentialsFile)
+	}
+	got.CredentialsFile = "" // depends on the home directory of the machine
 	want := ResolvedConfig{OSMgtURL: "https://os-mgt-api.apps.dhbw.cloud", DNSURL: "https://dyndnsapi.dhbw.cloud"}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -53,7 +60,7 @@ func TestLoadConfigAttributeBeatsEnvBeatsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ResolvedConfig{OSMgtURL: "https://attr-os", OSMgtToken: "os_mgt_attr", DNSURL: "https://attr-dns", DNSToken: "dynz_token_attr"}
+	want := ResolvedConfig{OSMgtURL: "https://attr-os", OSMgtToken: "os_mgt_attr", DNSURL: "https://attr-dns", DNSToken: "dynz_token_attr", CredentialsFile: "/home/u/.config/dhbw-cloud/credentials.json"}
 	if got != want {
 		t.Fatalf("attr: got %+v, want %+v", got, want)
 	}
@@ -63,7 +70,7 @@ func TestLoadConfigAttributeBeatsEnvBeatsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = ResolvedConfig{OSMgtURL: "https://env-os", OSMgtToken: "os_mgt_env", DNSURL: "https://env-dns", DNSToken: "dynz_token_env"}
+	want = ResolvedConfig{OSMgtURL: "https://env-os", OSMgtToken: "os_mgt_env", DNSURL: "https://env-dns", DNSToken: "dynz_token_env", CredentialsFile: "/home/u/.config/dhbw-cloud/credentials.json"}
 	if got != want {
 		t.Fatalf("env: got %+v, want %+v", got, want)
 	}
@@ -73,7 +80,7 @@ func TestLoadConfigAttributeBeatsEnvBeatsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = ResolvedConfig{OSMgtURL: "https://file-os", OSMgtToken: "os_mgt_file", DNSURL: "https://file-dns", DNSToken: "dynz_token_file"}
+	want = ResolvedConfig{OSMgtURL: "https://file-os", OSMgtToken: "os_mgt_file", DNSURL: "https://file-dns", DNSToken: "dynz_token_file", CredentialsFile: "/home/u/.config/dhbw-cloud/credentials.json"}
 	if got != want {
 		t.Fatalf("file: got %+v, want %+v", got, want)
 	}
@@ -139,5 +146,33 @@ func TestNewClientsMissingTokenSetsErrOnlyForThatService(t *testing.T) {
 	c = NewClients(ResolvedConfig{OSMgtURL: "https://a", DNSURL: "https://b", DNSToken: "dynz_token_x"})
 	if c.OSMgtErr == nil || !strings.Contains(c.OSMgtErr.Error(), "DHBW_CLOUD_OS_MGT_TOKEN") || c.DNSErr != nil {
 		t.Fatalf("%v %v", c.OSMgtErr, c.DNSErr)
+	}
+}
+
+func TestNewClientsMissingTokenNamesTheResolvedCredentialsFile(t *testing.T) {
+	cfg, err := LoadConfig(ProviderModel{}, envOf(map[string]string{"DHBW_CLOUD_CREDENTIALS_FILE": "/srv/ci/dhbw.json"}), noFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClients(cfg)
+	for _, e := range []error{c.OSMgtErr, c.DNSErr} {
+		if e == nil || !strings.Contains(e.Error(), "/srv/ci/dhbw.json") || strings.Contains(e.Error(), "~/.config") {
+			t.Errorf("message must name the file from DHBW_CLOUD_CREDENTIALS_FILE: %v", e)
+		}
+	}
+}
+
+func TestNewClientsUseHTTPClientsWithTimeout(t *testing.T) {
+	c := NewClients(ResolvedConfig{OSMgtURL: "https://a", OSMgtToken: "os_mgt_x", DNSURL: "https://b", DNSToken: "dynz_token_x"})
+	oc, _ := c.OSMgt.ClientInterface.(*osmgt.Client)
+	dz, _ := c.DNS.ClientInterface.(*dynz.Client)
+	if oc == nil || dz == nil {
+		t.Fatalf("unexpected client types %T %T", c.OSMgt.ClientInterface, c.DNS.ClientInterface)
+	}
+	for name, doer := range map[string]any{"os-mgt": oc.Client, "dns": dz.Client} {
+		hc, ok := doer.(*http.Client)
+		if !ok || hc.Timeout != httpTimeout || hc.Timeout <= 0 {
+			t.Errorf("%s: HTTP client %T without the timeout", name, doer)
+		}
 	}
 }
