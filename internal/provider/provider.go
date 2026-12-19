@@ -103,7 +103,9 @@ func (p *dhbwCloudProvider) Configure(ctx context.Context, req provider.Configur
 	resp.EphemeralResourceData = clients
 }
 
-func (p *dhbwCloudProvider) Resources(context.Context) []func() resource.Resource { return nil }
+func (p *dhbwCloudProvider) Resources(context.Context) []func() resource.Resource {
+	return []func() resource.Resource{NewProjectResource}
+}
 
 func (p *dhbwCloudProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{NewProjectDataSource, NewProjectsDataSource}
