@@ -2,19 +2,14 @@ module github.com/pfisterer/terraform-provider-dhbwcloud
 
 go 1.26.0
 
-// Local checkouts of the generated clients; Task 8 replaces these with tagged versions.
-replace github.com/pfisterer/openstack-management-api/client-go => /Users/dp/Desktop/k8s/pdns-bwcloud/openstack-management-api/.worktrees/opentofu-provider/client-go
-
-replace github.com/pfisterer/dynamic-zones/client-go => /Users/dp/Desktop/k8s/pdns-bwcloud/dynamic-zones-api/.worktrees/opentofu-provider/client-go
-
 require (
 	github.com/goccy/go-yaml v1.19.2
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
 	github.com/hashicorp/terraform-plugin-framework-validators v0.19.0
 	github.com/hashicorp/terraform-plugin-go v0.31.0
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
-	github.com/pfisterer/dynamic-zones/client-go v0.0.0-00010101000000-000000000000
-	github.com/pfisterer/openstack-management-api/client-go v0.0.0-00010101000000-000000000000
+	github.com/pfisterer/dynamic-zones/client-go v0.9.6
+	github.com/pfisterer/openstack-management-api/client-go v0.8.112
 )
 
 require (
