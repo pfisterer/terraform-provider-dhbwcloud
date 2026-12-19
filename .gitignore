@@ -1,0 +1,6 @@
+.superpowers/
+/terraform-provider-dhbwcloud
+/dist/
+*.tfstate*
+.terraform/
+.terraform.lock.hcl
