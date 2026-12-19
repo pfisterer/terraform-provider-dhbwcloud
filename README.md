@@ -43,6 +43,10 @@ Projekte (`dhbwcloud_project`) und die Infrastruktur darin gehören in getrennte
 
 Scheitert ein Lauf (etwa ein fehlgeschlagenes `tofu apply`), ruft OpenTofu das Löschen am Ende nicht auf. Die Zugangsdaten bleiben dann bis zu ihrem Ablauf (`ttl_hours`, Standard 2 Stunden) gültig. Beim nächsten Lauf löscht der Provider abgelaufene eigene Zugangsdaten, deren Name mit dem konfigurierten `name` und dem Suffix ` #` des Servers beginnt; noch gültige bleiben unberührt, damit parallele Läufe sich nicht stören. Eine kurze `ttl_hours` hält das Fenster klein.
 
+## Beispiele
+
+`examples/full/` enthält zwei getrennte Stacks: `projekte/` beantragt ein Projekt mit `dhbwcloud_project`, `infra/` holt ephemeral OpenStack-Zugangsdaten und legt damit eine `openstack_compute_instance_v2` an. Die Referenz je Ressource steht unter `docs/`.
+
 ## Entwicklung
 
 ```sh
@@ -50,6 +54,7 @@ make build          # baut den Provider
 make test           # Unit-Tests
 make testacc        # Acceptance-Tests (TF_ACC=1)
 make install-local  # go install, Binary landet in ~/go/bin
+make docs           # erzeugt docs/ neu (tfplugindocs aus templates/ und examples/); CI prüft, dass es keinen Diff gibt
 ```
 
 Zum Ausprobieren ohne Registry trägst du in `~/.tofurc` (bzw. `~/.terraformrc`) einen `dev_overrides`-Block ein, der auf das Verzeichnis mit dem gebauten Binary zeigt (`go env GOBIN`, sonst `~/go/bin`):
@@ -64,6 +69,10 @@ provider_installation {
 ```
 
 Mit `dev_overrides` entfällt `tofu init` für diesen Provider; OpenTofu warnt dann, dass Overrides aktiv sind.
+
+## Release
+
+Ein Tag `v*` startet `.github/workflows/release.yml`: goreleaser baut linux/darwin/windows für amd64 und arm64, erzeugt `SHA256SUMS` und signiert es mit GPG (Secrets `GPG_PRIVATE_KEY` und `PASSPHRASE`). Der öffentliche Schlüssel wird bei der Registry hinterlegt.
 
 ## Lizenz
 

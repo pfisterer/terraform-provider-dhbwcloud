@@ -9,6 +9,8 @@ import (
 	"github.com/pfisterer/terraform-provider-dhbwcloud/internal/provider"
 )
 
+//go:generate go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-name dhbwcloud
+
 var version = "dev"
 
 func main() {

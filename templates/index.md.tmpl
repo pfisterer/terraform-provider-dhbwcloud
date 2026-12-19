@@ -1,0 +1,22 @@
+---
+page_title: "{{.ProviderShortName}} Provider"
+subcategory: ""
+description: |-
+  {{.Description}}
+---
+
+# {{.ProviderShortName}} Provider
+
+{{.Description}}
+
+Mindestversionen: OpenTofu 1.11 bzw. Terraform 1.10 (der Provider nutzt ephemeral resources, Protokoll 6).
+
+Jeder Wert wird in dieser Reihenfolge gesucht: Attribut im `provider`-Block, Umgebungsvariable, Zugangsdatei `~/.config/dhbw-cloud/credentials.json` (oder die Datei aus `DHBW_CLOUD_CREDENTIALS_FILE`). Fehlt eine Datei, ist das kein Fehler; ein fehlendes Token stört erst, wenn eine Ressource des jeweiligen Dienstes benutzt wird.
+
+Projekte (`dhbwcloud_project`) und die Infrastruktur darin gehören in getrennte Stacks, weil die OpenStack-Zugangsdaten erst existieren, wenn das Projekt genehmigt und eingerichtet ist; ein vollständiges Beispiel mit beiden Stacks liegt unter `examples/full/` im Repository.
+
+## Beispiel
+
+{{ tffile "examples/provider/provider.tf" }}
+
+{{ .SchemaMarkdown | trimspace }}
