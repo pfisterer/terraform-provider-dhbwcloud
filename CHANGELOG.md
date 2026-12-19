@@ -10,6 +10,7 @@ All notable changes to this provider are documented here. The format follows [Ke
 - `import.sh` examples, so the registry documentation shows an Import section for `dhbwcloud_project`, `dhbwcloud_dns_zone` and `dhbwcloud_dns_record`.
 - `examples/full/README.md` with the order of the stacks and `terraform.tfvars.example` files for both stacks.
 - This changelog; the GitHub release notes are taken from it.
+- A prominent note in the README, the registry documentation and the examples that the provider only works from within the DHBW (campus or lab network, Wi-Fi, VPN).
 
 ### Changed
 

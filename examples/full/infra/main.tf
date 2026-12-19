@@ -1,3 +1,4 @@
+# Works only from within the DHBW (campus or lab network, DHBW Wi-Fi or DHBW VPN): the DHBW Cloud APIs and OpenStack are not reachable from elsewhere.
 # Stack 2: creates infrastructure in the approved project. Ephemeral resources need OpenTofu 1.11 or Terraform 1.10. The credentials end up in neither state nor plan.
 terraform {
   required_providers {

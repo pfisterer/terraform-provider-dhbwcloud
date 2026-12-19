@@ -6,7 +6,9 @@
 
 OpenTofu/Terraform provider for the DHBW Cloud self-service: projects, OpenStack credentials and DNS (zones and records). Provider address: `registry.opentofu.org/pfisterer/dhbwcloud`, resource types prefixed with `dhbwcloud_`. The provider acts as you: it uses your personal API tokens.
 
-Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6). The services are reachable from the DHBW network or VPN only.
+Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6).
+
+> **Note:** The DHBW Cloud APIs and the OpenStack services are reachable only from within the DHBW: a campus or lab network, the DHBW Wi-Fi or the DHBW VPN. From anywhere else, `tofu plan` and `tofu apply` fail with connection errors (timeouts or "connection refused"); connect to the VPN first. The same applies to the VMs you create.
 
 ## Quick start
 

@@ -1,3 +1,4 @@
+# Works only from within the DHBW (campus or lab network, DHBW Wi-Fi or DHBW VPN): the DHBW Cloud APIs and OpenStack are not reachable from elsewhere.
 # Stack 1: requests the project from the budget. The run waits up to 10 minutes for approval; afterwards the node ID that the second stack (../infra) needs is available.
 terraform {
   required_providers {

@@ -1,3 +1,4 @@
+# Works only from within the DHBW (campus or lab network, DHBW Wi-Fi or DHBW VPN): the DHBW Cloud APIs and OpenStack are not reachable from elsewhere.
 terraform {
   required_providers {
     dhbwcloud = {

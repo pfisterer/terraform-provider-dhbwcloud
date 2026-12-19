@@ -9,7 +9,9 @@ description: |-
 
 Provider for the DHBW Cloud self-service: OpenStack credentials, projects and DNS.
 
-The provider acts as you: it uses your personal API tokens. Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6). The services are reachable from the DHBW network or VPN only.
+The provider acts as you: it uses your personal API tokens. Minimum versions: OpenTofu 1.11 or Terraform 1.10 (the provider uses ephemeral resources, protocol 6).
+
+> **Note:** The DHBW Cloud APIs and the OpenStack services are reachable only from within the DHBW: a campus or lab network, the DHBW Wi-Fi or the DHBW VPN. From anywhere else, `tofu plan` and `tofu apply` fail with connection errors (timeouts or "connection refused"); connect to the VPN first. The same applies to the VMs you create.
 
 ## Getting the API tokens
 
@@ -32,6 +34,7 @@ Each value is looked up in this order: attribute in the `provider` block, enviro
 ## Example
 
 ```terraform
+# Works only from within the DHBW (campus or lab network, DHBW Wi-Fi or DHBW VPN): the DHBW Cloud APIs and OpenStack are not reachable from elsewhere.
 terraform {
   required_providers {
     dhbwcloud = {

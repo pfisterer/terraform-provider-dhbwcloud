@@ -7,7 +7,8 @@ Two separate stacks, because the OpenStack credentials only exist once the proje
 
 ## Prerequisites
 
-- OpenTofu 1.11 or Terraform 1.10, a network connection to the DHBW network or VPN.
+- OpenTofu 1.11 or Terraform 1.10.
+- A connection from within the DHBW: campus or lab network, DHBW Wi-Fi or DHBW VPN. The APIs, OpenStack and the VM are not reachable from elsewhere; for SSH to the VM your device also needs IPv6 there.
 - The two API tokens in `~/.config/dhbw-cloud/credentials.json` or in environment variables, see the [provider documentation](../../docs/index.md).
 - For `infra/`: the operator must have enabled OpenStack credentials for the instance; if not, opening the ephemeral resource fails with a clear message.
 
