@@ -104,7 +104,7 @@ func (p *dhbwCloudProvider) Configure(ctx context.Context, req provider.Configur
 }
 
 func (p *dhbwCloudProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{NewProjectResource}
+	return []func() resource.Resource{NewProjectResource, NewDNSZoneResource, NewDNSRecordResource}
 }
 
 func (p *dhbwCloudProvider) DataSources(context.Context) []func() datasource.DataSource {
