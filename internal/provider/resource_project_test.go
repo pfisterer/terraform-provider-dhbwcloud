@@ -30,6 +30,8 @@ type fakeProjects struct {
 	releaseStatus    int
 	releaseBody      string
 	rejectOnGet      bool
+	noBinding        bool
+	failGets         bool
 }
 
 func newFakeProjects(t *testing.T) *fakeProjects {
@@ -65,12 +67,15 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/v1/nodes/")
 	switch {
 	case key == "POST /v1/nodes":
-		p := proj("p1", body["name"].(string), node{"status": f.createStatus, "limit": body["limit"], "funding_budget_ids": []string{}, "termination_date": body["termination_date"], "authorized_users": body["authorized_users"]})
+		// Like the real server: a project that waits reports limit {} (only paying allocations are summed) and carries what it asked for on its allocation.
+		p := proj("p1", body["name"].(string), node{"status": f.createStatus, "limit": body["limit"], "funding_budget_ids": []string{body["parent_id"].(string)}, "termination_date": body["termination_date"], "authorized_users": body["authorized_users"]})
 		if f.createStatus == "approved" {
-			p["bindings"] = approvedBinding()
-			p["funding_budget_ids"] = []string{body["parent_id"].(string)}
+			if !f.noBinding {
+				p["bindings"] = approvedBinding()
+			}
 		} else {
-			p["allocations"] = []node{{"budget_id": body["parent_id"], "status": "pending"}}
+			p["limit"] = map[string]any{}
+			p["allocations"] = []node{{"id": "a1", "budget_id": body["parent_id"], "status": "pending", "limit": body["limit"]}}
 		}
 		f.nodes["p1"] = p
 		reply(201, p)
@@ -80,6 +85,10 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 			reply(404, node{"error": "Budget oder Projekt nicht gefunden.", "code": "not_found"})
 			return
 		}
+		if id == "p1" && f.failGets {
+			reply(500, node{"error": "kaputt"})
+			return
+		}
 		if id == "p1" {
 			f.gets++
 			if f.rejectOnGet {
@@ -87,7 +96,7 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 			} else if f.approveAfterGets > 0 && f.gets >= f.approveAfterGets && n["status"] == "pending" {
 				n["status"] = "approved"
 				n["bindings"] = approvedBinding()
-				n["funding_budget_ids"] = []string{"b1"}
+				n["limit"] = n["allocations"].([]node)[0]["limit"]
 			}
 		}
 		reply(200, n)
@@ -97,12 +106,16 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 	case key == "POST /v1/nodes/p1/request-change":
 		p := f.nodes["p1"]
 		alloc := node{"id": "a1", "kind": "allocation", "status": "approved"}
-		if f.changePending {
+		if p["status"] == "pending" {
+			if body["limit"] != nil {
+				p["allocations"].([]node)[0]["limit"] = body["limit"]
+			}
+		} else if f.changePending {
 			alloc["status"] = "change_pending"
 			p["allocations"] = []node{{"budget_id": "b1", "status": "change_pending", "pending": node{"limit": body["limit"]}}}
 		} else {
 			if body["limit"] != nil {
-				p["limit"] = body["limit"]
+				p["limit"] = body["limit"] // replaces the whole limit, as the server does
 			}
 			if body["termination_date"] != nil {
 				p["termination_date"] = body["termination_date"]
@@ -112,6 +125,9 @@ func (f *fakeProjects) serve(w http.ResponseWriter, r *http.Request) {
 			p["authorized_users"] = body["authorized_users"]
 		}
 		reply(200, alloc)
+	case key == "POST /v1/nodes/a1/release":
+		f.nodes["p1"]["status"] = "rejected"
+		reply(200, node{"id": "a1", "kind": "allocation", "status": "ended"})
 	case key == "POST /v1/nodes/p1/release":
 		if f.releaseStatus != 200 {
 			reply(f.releaseStatus, node{"error": "Im Status \"pending\" lässt sich das Projekt nicht löschen.", "code": "conflict"})
@@ -221,6 +237,11 @@ func (h *resHarness) apply(prior tftypes.Value, cfg map[string]any) (tftypes.Val
 	if hasError(pr.Diagnostics) {
 		return prior, pr.Diagnostics
 	}
+	if !prior.IsNull() {
+		if planned, err := pr.PlannedState.Unmarshal(vt); err == nil && planned.Equal(prior) {
+			return prior, pr.Diagnostics // no diff: the core does not apply
+		}
+	}
 	ar, err := h.srv.ApplyResourceChange(ctx, &tfprotov6.ApplyResourceChangeRequest{TypeName: projType, PriorState: h.dyn(vt, prior), PlannedState: pr.PlannedState, Config: h.dyn(vt, config)})
 	if err != nil {
 		h.t.Fatal(err)
@@ -315,13 +336,17 @@ func TestProjectCreateWaitsUntilApprovedAndSetsKeystoneID(t *testing.T) {
 	}
 }
 
-func TestProjectCreateStaysPendingAfterTimeoutKeepsStateAndNamesBudget(t *testing.T) {
+func TestProjectCreateStaysPendingAfterTimeoutWarnsKeepsStateAndFilesNoSecondRequest(t *testing.T) {
 	f := newFakeProjects(t)
 	f.createStatus = "pending"
 	h := newResHarness(t, f.URL)
-	st, ds := h.apply(h.null(), baseCfg(map[string]any{"wait_timeout": "100ms"}))
-	if !hasError(ds) || !strings.Contains(diagText(ds), "Projekt wartet auf Genehmigung durch die Verwaltenden des Budgets Budget Informatik") {
-		t.Fatalf("want approval error naming the budget, got %q", diagText(ds))
+	cfg := baseCfg(map[string]any{"wait_timeout": "100ms"})
+	st, ds := h.apply(h.null(), cfg)
+	if hasError(ds) {
+		t.Fatalf("a pending project is a warning, not an error: %q", diagText(ds))
+	}
+	if w := warnText(ds); !strings.Contains(w, "Projekt wartet auf Genehmigung durch die Verwaltenden des Budgets Budget Informatik") {
+		t.Fatalf("want a warning naming the budget, got %q", w)
 	}
 	if st.IsNull() {
 		t.Fatal("state must keep the pending project")
@@ -330,13 +355,47 @@ func TestProjectCreateStaysPendingAfterTimeoutKeepsStateAndNamesBudget(t *testin
 	if str(t, m["id"]) != "p1" || str(t, m["status"]) != "pending" {
 		t.Errorf("state id=%v status=%v", m["id"], m["status"])
 	}
-	// The next run reads the project instead of asking again.
+	// The next run: refresh shows the requested limits (the server reports {} for a waiting project), the plan has no diff, nothing is written.
 	st2, ds := h.refresh(st)
 	if hasError(ds) || st2.IsNull() || str(t, attrs(t, st2)["status"]) != "pending" {
-		t.Errorf("refresh: %q %v", diagText(ds), st2)
+		t.Fatalf("refresh: %q %v", diagText(ds), st2)
 	}
-	if strings.Count(f.callList(), "POST /v1/nodes") != 1 {
-		t.Errorf("calls: %s", f.callList())
+	var limits map[string]tftypes.Value
+	_ = attrs(t, st2)["limits"].As(&limits)
+	if len(limits) != 2 || num(t, limits["cores"]) != 8 {
+		t.Errorf("refreshed limits of a pending project = %v", limits)
+	}
+	if _, ds := h.apply(st2, cfg); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	if c := f.callList(); strings.Count(c, "POST /v1/nodes") != 1 || strings.Contains(c, "request-change") || strings.Contains(c, "PUT") {
+		t.Errorf("calls: %s", c)
+	}
+}
+
+func TestProjectCreateApprovedWithoutKeystoneIDAfterTimeoutWarnsKeepsState(t *testing.T) {
+	f := newFakeProjects(t)
+	f.noBinding = true
+	h := newResHarness(t, f.URL)
+	st, ds := h.apply(h.null(), baseCfg(map[string]any{"wait_timeout": "50ms"}))
+	if hasError(ds) || !strings.Contains(warnText(ds), "keystone_project_id") {
+		t.Fatalf("diagnostics: %q", diagText(ds))
+	}
+	if m := attrs(t, st); str(t, m["id"]) != "p1" || str(t, m["status"]) != "approved" || str(t, m["keystone_project_id"]) != "" {
+		t.Errorf("state: %v", m)
+	}
+}
+
+func TestProjectCreateFailingPollWarnsKeepsState(t *testing.T) {
+	f := newFakeProjects(t)
+	f.createStatus, f.failGets = "pending", true
+	h := newResHarness(t, f.URL)
+	st, ds := h.apply(h.null(), baseCfg(nil))
+	if hasError(ds) || warnText(ds) == "" {
+		t.Fatalf("a failing poll after creation must only warn: %q", diagText(ds))
+	}
+	if st.IsNull() || str(t, attrs(t, st)["id"]) != "p1" {
+		t.Errorf("state: %v", st)
 	}
 }
 
@@ -540,14 +599,55 @@ func TestProjectDeleteReleasesWithDelete(t *testing.T) {
 	}
 }
 
-func TestProjectDeleteOfPendingProjectExplainsTheRefusal(t *testing.T) {
+func TestProjectDeleteOfPendingProjectWithdrawsTheRequest(t *testing.T) {
 	f := newFakeProjects(t)
-	f.createStatus, f.releaseStatus = "pending", 409
+	f.createStatus = "pending"
 	h := newResHarness(t, f.URL)
 	st, _ := h.apply(h.null(), baseCfg(map[string]any{"wait_for_active": false}))
-	ds := h.destroy(st)
-	if !hasError(ds) || !strings.Contains(diagText(ds), "Genehmigung") {
-		t.Errorf("got %q", diagText(ds))
+	if ds := h.destroy(st); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	c := f.callList()
+	if !strings.Contains(c, "POST /v1/nodes/a1/release") || strings.Contains(c, "/v1/nodes/p1/release") {
+		t.Errorf("calls: %s", c)
+	}
+	if b := f.bodies["POST /v1/nodes/a1/release"]; b["delete"] == true {
+		t.Errorf("a withdrawal must not ask for deletion: %v", b)
+	}
+}
+
+func TestProjectDeleteAlreadyReleasedIsSuccess(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(nil))
+	f.nodes["p1"]["status"] = "released"
+	if ds := h.destroy(st); hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+}
+
+func TestProjectUpdateLimitsKeepsKeysTheConfigNeverNamed(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	st, _ := h.apply(h.null(), baseCfg(nil))
+	// The server added a default availability when it created the project.
+	f.nodes["p1"]["limit"] = map[string]any{"cores": 8, "ram_gb": 16, "ws-profile-gpu": 1}
+	st, ds := h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16, "ram_gb": 16}}))
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	lim, _ := f.bodies["POST /v1/nodes/p1/request-change"]["limit"].(map[string]any)
+	if lim["cores"] != float64(16) || lim["ws-profile-gpu"] != float64(1) {
+		t.Errorf("request-change must carry the server's other keys: %v", lim)
+	}
+	// A key removed from the configuration that the state had is dropped.
+	_, ds = h.apply(st, baseCfg(map[string]any{"limits": map[string]any{"cores": 16}}))
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	lim, _ = f.bodies["POST /v1/nodes/p1/request-change"]["limit"].(map[string]any)
+	if _, has := lim["ram_gb"]; has || lim["ws-profile-gpu"] != float64(1) {
+		t.Errorf("limit = %v", lim)
 	}
 }
 
@@ -614,5 +714,20 @@ func TestProjectInvalidWaitTimeoutIsRejected(t *testing.T) {
 	}
 	if !hasError(vr.Diagnostics) || !strings.Contains(diagText(vr.Diagnostics), "wait_timeout") {
 		t.Errorf("got %q", diagText(vr.Diagnostics))
+	}
+}
+
+func TestProjectMembersSpellingOfTheServerDoesNotDiff(t *testing.T) {
+	f := newFakeProjects(t)
+	h := newResHarness(t, f.URL)
+	members := []any{map[string]any{"token": "group:Kurs#member", "role": "Member"}}
+	st, ds := h.apply(h.null(), baseCfg(map[string]any{"members": members}))
+	if hasError(ds) {
+		t.Fatal(diagText(ds))
+	}
+	f.nodes["p1"]["authorized_users"] = []node{{"token": "group:Kurs", "role": "member"}}
+	st2, _ := h.refresh(st)
+	if _, ds := h.apply(st2, baseCfg(map[string]any{"members": members})); hasError(ds) || strings.Count(f.callList(), "request-change") > 0 {
+		t.Errorf("calls: %s", f.callList())
 	}
 }

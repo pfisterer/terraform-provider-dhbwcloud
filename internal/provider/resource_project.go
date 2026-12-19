@@ -80,7 +80,7 @@ func (durationValidator) ValidateString(_ context.Context, req validator.StringR
 
 func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Ein Projekt im Self-Service der DHBW Cloud. Das Projekt wird bei einem Budget beantragt (parent_id) und entsteht erst, wenn die Verwaltenden des Budgets es genehmigt haben, sofern das Budget nicht automatisch genehmigt. Achtung: terraform destroy gibt das Projekt frei und löscht es endgültig, einschließlich aller Server, Volumes und Netze darin; das lässt sich nicht rückgängig machen.",
+		Description: "Ein Projekt im Self-Service der DHBW Cloud. Das Projekt wird bei einem Budget beantragt (parent_id) und entsteht erst, wenn die Verwaltenden des Budgets es genehmigt haben, sofern das Budget nicht automatisch genehmigt. Achtung: terraform destroy eines genehmigten Projekts gibt es frei und löscht es endgültig, einschließlich aller Server, Volumes und Netze darin; das lässt sich nicht rückgängig machen. Wartet das Projekt noch auf Genehmigung, zieht destroy nur den Antrag zurück.",
 		Attributes: map[string]schema.Attribute{
 			"id":   schema.StringAttribute{Computed: true, Description: "Knoten-ID des Projekts im Self-Service.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"name": schema.StringAttribute{Required: true, Description: "Name des Projekts. Eine Umbenennung wirkt sofort und braucht keine Genehmigung."},
@@ -98,9 +98,9 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"reason":          schema.StringAttribute{Optional: true, Description: "Begründung des Antrags; sie wird beim Anlegen und bei Änderungsanträgen mitgeschickt und nicht aus dem Portal zurückgelesen."},
 			"wait_for_active": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "Beim Anlegen warten, bis das Projekt genehmigt und in OpenStack eingerichtet ist. Standard true."},
 			"wait_timeout": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(defaultWaitTimeout), Validators: []validator.String{durationValidator{}},
-				Description: "Wie lange beim Anlegen auf die Genehmigung gewartet wird, z. B. 10m. Danach endet der Lauf mit einem Fehler; das Projekt bleibt als Antrag im State, ein weiterer Lauf stellt keinen zweiten Antrag."},
+				Description: "Wie lange beim Anlegen auf die Genehmigung gewartet wird, z. B. 10m. Danach endet der Lauf mit einer Warnung, nicht mit einem Fehler; das Projekt bleibt als Antrag (status = pending) im State, ein weiterer Lauf stellt keinen zweiten Antrag. Abhängige Ressourcen sehen dann keystone_project_id = \"\" und müssen damit umgehen können, z. B. mit einer precondition. Wurde der Antrag abgelehnt, entfernt der nächste Refresh das Projekt aus dem State, und der nächste Lauf stellt den Antrag erneut (die Verwaltenden werden wieder benachrichtigt)."},
 			"status":              schema.StringAttribute{Computed: true, Description: "Status im Self-Service, z. B. pending (wartet auf Genehmigung) oder approved."},
-			"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID des OpenStack-Projekts; leer, solange das Projekt nicht eingerichtet ist.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"keystone_project_id": schema.StringAttribute{Computed: true, Description: "ID des OpenStack-Projekts; leer, solange das Projekt nicht eingerichtet ist."},
 		},
 	}
 }
@@ -233,21 +233,30 @@ func membersList(ms []memberModel, diags *diag.Diagnostics) types.List {
 	return l
 }
 
-// sameMembers compares two member lists as sets, ignoring the case of the token, which the API lowercases.
+// sameMembers compares two member lists as sets in the server's spelling (memberKey).
 func sameMembers(a, b []memberModel) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	set := map[string]bool{}
 	for _, m := range a {
-		set[strings.ToLower(m.Token.ValueString())+"|"+m.Role.ValueString()] = true
+		set[memberKey(m)] = true
 	}
 	for _, m := range b {
-		if !set[strings.ToLower(m.Token.ValueString())+"|"+m.Role.ValueString()] {
+		if !set[memberKey(m)] {
 			return false
 		}
 	}
 	return true
+}
+
+// memberKey spells a member the way the server stores it: lower-case token and role, and "group:x#member" as "group:x".
+func memberKey(m memberModel) string {
+	tok := strings.ToLower(strings.TrimSpace(m.Token.ValueString()))
+	if strings.HasPrefix(tok, "group:") {
+		tok = strings.TrimSuffix(tok, "#member")
+	}
+	return tok + "|" + strings.ToLower(strings.TrimSpace(m.Role.ValueString()))
 }
 
 // stateFromNode builds the state from the API's node and the prior model (plan or state). With planned (after Create and Update) limits, members and a configured end date stay as planned: the API may not have applied them yet (change waiting for approval) and Terraform requires the result to match the plan. Without it (Read) the API's values win, except that limit keys the configuration never named are dropped, members that differ from the prior only in spelling keep it, and reason and the wait settings are kept (defaults when absent, e.g. after import).
@@ -257,6 +266,9 @@ func stateFromNode(ctx context.Context, prior projectResourceModel, n osmgt.Mode
 	diags.Append(dg...)
 	out := prior
 	out.ID, out.Name, out.Status = pm.ID, pm.Name, pm.Status
+	if planned && strings.TrimSpace(prior.Name.ValueString()) == pm.Name.ValueString() {
+		out.Name = prior.Name // the server trims the name; the plan keeps its spelling
+	}
 	out.KeystoneProject = types.StringValue(keystoneID(n))
 	if out.WaitForActive.IsNull() || out.WaitForActive.IsUnknown() {
 		out.WaitForActive = types.BoolValue(true)
@@ -294,17 +306,41 @@ func stateFromNode(ctx context.Context, prior projectResourceModel, n osmgt.Mode
 			diags.Append(prior.Limits.ElementsAs(ctx, &priorKeys, false)...)
 		}
 		api := map[string]int64{}
-		for k, v := range pm.Limits.Elements() {
-			if iv, ok := v.(types.Int64); ok {
-				if _, named := priorKeys[k]; named || len(priorKeys) == 0 {
-					api[k] = iv.ValueInt64()
-				}
+		for k, v := range effectiveLimit(n) {
+			if _, named := priorKeys[k]; named || len(priorKeys) == 0 {
+				api[k] = int64(v)
 			}
 		}
 		out.Limits, dg = types.MapValueFrom(ctx, types.Int64Type, api)
 		diags.Append(dg...)
 	}
 	return out, diags
+}
+
+// effectiveLimit is what the project has or, while it waits for its first approval, what it asked for: the server reports limit {} for a waiting project (only paying allocations are summed) and carries the request on its pending allocations.
+func effectiveLimit(n osmgt.ModelNode) map[string]int {
+	out := map[string]int{}
+	if n.Limit != nil && deref(n.Status) != "pending" {
+		for k, v := range *n.Limit {
+			out[k] = v
+		}
+		return out
+	}
+	if n.Allocations != nil {
+		for _, a := range *n.Allocations {
+			if deref(a.Status) == "pending" && a.Limit != nil {
+				for k, v := range *a.Limit {
+					out[k] += v
+				}
+			}
+		}
+	}
+	if len(out) == 0 && n.Limit != nil {
+		for k, v := range *n.Limit {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // inFunding reports whether the budget pays for the project (or, while it waits, is the budget of one of its allocations), so a parent_id of the configuration that is one of several is not overwritten.
@@ -368,18 +404,20 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 	timeout, _ := time.ParseDuration(st.WaitTimeout.ValueString())
 	final, outcome, wd := waitUntilActive(ctx, c, node, timeout)
-	resp.Diagnostics.Append(wd...)
+	// The project exists from here on. Whatever ends the wait is a warning with the state kept: an error would taint the resource, and the next apply would release and delete it.
+	for _, d := range wd {
+		resp.Diagnostics.AddWarning("Warten auf das Projekt abgebrochen", d.Summary()+": "+d.Detail())
+	}
 	if final != nil {
 		st, dg = stateFromNode(ctx, st, *final, true)
 		resp.Diagnostics.Append(dg...)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &st)...)
 	}
 	switch outcome {
-	case waitDone:
 	case waitPending:
-		resp.Diagnostics.AddError("Projekt wartet auf Genehmigung", fmt.Sprintf("Projekt wartet auf Genehmigung durch die Verwaltenden des Budgets %s. Der Antrag ist gestellt und im State vermerkt (status = pending); ein weiterer Lauf stellt keinen zweiten Antrag. Genehmigen die Verwaltenden, zeigt ein Refresh den neuen Status. Wartezeit: %s.", budgetName(ctx, c, plan.ParentID.ValueString()), st.WaitTimeout.ValueString()))
+		resp.Diagnostics.AddWarning("Projekt wartet auf Genehmigung", fmt.Sprintf("Projekt wartet auf Genehmigung durch die Verwaltenden des Budgets %s. Der Antrag ist gestellt und im State vermerkt (status = pending); ein weiterer Lauf stellt keinen zweiten Antrag. Genehmigen die Verwaltenden, zeigt ein Refresh den neuen Status. Bis dahin ist keystone_project_id leer. Wartezeit: %s.", budgetName(ctx, c, plan.ParentID.ValueString()), st.WaitTimeout.ValueString()))
 	case waitNoBinding:
-		resp.Diagnostics.AddError("OpenStack-Projekt noch nicht eingerichtet", fmt.Sprintf("Das Projekt ist genehmigt, aber nach %s noch nicht in OpenStack eingerichtet (keystone_project_id ist leer). Ein weiterer Lauf oder Refresh übernimmt die ID, sobald sie vorliegt.", st.WaitTimeout.ValueString()))
+		resp.Diagnostics.AddWarning("OpenStack-Projekt noch nicht eingerichtet", fmt.Sprintf("Das Projekt ist genehmigt, aber nach %s noch nicht in OpenStack eingerichtet (keystone_project_id ist leer). Ein weiterer Lauf oder Refresh übernimmt die ID, sobald sie vorliegt.", st.WaitTimeout.ValueString()))
 	case waitRejected:
 		resp.Diagnostics.AddError("Projektantrag abgelehnt", "Die Verwaltenden des Budgets haben den Antrag abgelehnt oder das Projekt wurde beendet.")
 		resp.State.RemoveResource(ctx)
@@ -491,7 +529,25 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	change := osmgt.TreeChangeNodeRequest{}
 	changed := false
 	if !plan.Limits.Equal(state.Limits) {
-		change.Limit = ptr(quotaOf(ctx, plan.Limits, &resp.Diagnostics))
+		// request-change replaces the allocation's whole limit, so the keys the configuration never named (default availabilities the server added) are carried over from what the server has now; keys the state had and the configuration dropped are removed.
+		current, found, dg := getProject(ctx, c, id)
+		resp.Diagnostics.Append(dg...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		merged := osmgt.CommonProjectQuota{}
+		if found {
+			for k, v := range effectiveLimit(current) {
+				merged[k] = v
+			}
+		}
+		for k := range quotaOf(ctx, state.Limits, &resp.Diagnostics) {
+			delete(merged, k)
+		}
+		for k, v := range quotaOf(ctx, plan.Limits, &resp.Diagnostics) {
+			merged[k] = v
+		}
+		change.Limit = &merged
 		changed = true
 	}
 	if known(plan.TerminationDate) && !plan.TerminationDate.Equal(state.TerminationDate) {
@@ -544,17 +600,41 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	rr, err := c.ReleaseNodeWithResponse(ctx, state.ID.ValueString(), osmgt.TreeReleaseNodeRequest{Delete: ptr(true)})
+	id := state.ID.ValueString()
+	n, found, dg := getProject(ctx, c, id)
+	resp.Diagnostics.Append(dg...)
+	if resp.Diagnostics.HasError() || !found {
+		return
+	}
+	switch deref(n.Status) {
+	case "released", "archived", "rejected", "ended":
+		return
+	case "pending":
+		// A request that was never approved is withdrawn by ending its pending allocations; nothing exists in OpenStack yet.
+		if n.Allocations != nil {
+			for _, a := range *n.Allocations {
+				if deref(a.Status) != "pending" || a.Id == nil {
+					continue
+				}
+				rr, err := c.ReleaseNodeWithResponse(ctx, *a.Id, osmgt.TreeReleaseNodeRequest{})
+				if err != nil {
+					resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
+					return
+				}
+				if rr.StatusCode() != 200 && rr.StatusCode() != 404 {
+					resp.Diagnostics.Append(APIError("os-mgt", rr.StatusCode(), rr.Body))
+					return
+				}
+			}
+		}
+		return
+	}
+	rr, err := c.ReleaseNodeWithResponse(ctx, id, osmgt.TreeReleaseNodeRequest{Delete: ptr(true)})
 	if err != nil {
 		resp.Diagnostics.AddError("os-mgt nicht erreichbar", err.Error())
 		return
 	}
-	switch rr.StatusCode() {
-	case 200, 404:
-	case 409:
-		resp.Diagnostics.Append(APIError("os-mgt", 409, rr.Body))
-		resp.Diagnostics.AddError("Projekt lässt sich nicht löschen", "Nur ein genehmigtes Projekt lässt sich freigeben und löschen. Wartet das Projekt noch auf Genehmigung, muss der Antrag im Portal zurückgezogen oder abgelehnt werden. Wurde das Projekt durch einen abgebrochenen Lauf als beschädigt markiert (tainted), entferne die Markierung mit tofu untaint, statt es zu ersetzen.")
-	default:
+	if rr.StatusCode() != 200 && rr.StatusCode() != 404 {
 		resp.Diagnostics.Append(APIError("os-mgt", rr.StatusCode(), rr.Body))
 	}
 }
