@@ -50,5 +50,4 @@ release:
       name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'
 
 # The GitHub release notes come from CHANGELOG.md (goreleaser --release-notes in release.yml), not from the commit log.
-changelog:
-  disable: true
+# No changelog block: with changelog.disable goreleaser also drops the notes passed with --release-notes (release.yml extracts them from CHANGELOG.md), so the release body stayed empty in v0.1.2.
