@@ -38,6 +38,9 @@ resource "dhbwcloud_dns_zone" "lab" {
 - `tsig_algorithm` (String) Algorithm of the TSIG key, e.g. hmac-sha256.
 - `tsig_key` (String, Sensitive) TSIG key of the zone. With a read-only API token the API does not return it; the state then keeps the known value.
 - `tsig_key_name` (String) Name of the TSIG key used to write records of the zone.
+- `update_port` (Number) Port of update_server and update_server_address, usually 53.
+- `update_server` (String) Nameserver that accepts RFC 2136 updates signed with the zone's TSIG key (nsupdate, ddclient with protocol nsupdate, certbot-dns-rfc2136, acme.sh dns_nsupdate, external-dns rfc2136): its public host name without a trailing dot, or its IP address where the DNS API advertises no name. Read from the DNS API's /config.json; null when that cannot be read.
+- `update_server_address` (String) IP address of the same nameserver, for clients that accept no host name, such as certbot-dns-rfc2136 (dns_rfc2136_server). It is the address the DNS API reports, currently IPv4 only: from a machine with only IPv6 (the default for VMs in the DHBW Cloud) use update_server with nsupdate, ddclient or acme.sh, whose name resolves there. Null when the DNS API reports no valid address.
 
 ## Import
 

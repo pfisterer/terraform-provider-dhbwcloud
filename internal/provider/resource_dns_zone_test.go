@@ -42,6 +42,8 @@ type fakeDNS struct {
 	zoneGetText   string
 	// zoneGetCode is the code of that answer, forbidden when empty (as older servers answer every 403).
 	zoneGetCode string
+	// configFails makes GET /config.json answer 500; noAdvertised leaves the advertised name out of it, as a server without one answers.
+	configFails, noAdvertised bool
 }
 
 func newFakeDNS(t *testing.T) *fakeDNS {
@@ -75,6 +77,20 @@ func (f *fakeDNS) serve(w http.ResponseWriter, r *http.Request) {
 	f.bodies = append(f.bodies, body)
 	zone := strings.TrimPrefix(r.URL.Path, "/v1/zones/")
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/config.json":
+		if r.Header.Get("Authorization") != "" {
+			reply(400, map[string]any{"error": "config.json is public; no token expected"})
+			return
+		}
+		if f.configFails {
+			reply(500, map[string]any{"error": "down"})
+			return
+		}
+		adv := "ns.example.org."
+		if f.noAdvertised {
+			adv = ""
+		}
+		reply(200, map[string]any{"dns_server_address": "192.0.2.53", "dns_server_port": 5353, "advertised_nameserver": adv, "version": "test"})
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/zones/"):
 		if f.zoneLimit {
 			reply(403, map[string]any{"error": "At most 2 zones can be created per person; this account already has 2.", "code": "forbidden"})

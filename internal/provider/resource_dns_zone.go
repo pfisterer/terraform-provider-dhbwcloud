@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -35,6 +36,9 @@ type dnsZoneModel struct {
 	TSIGKeyName   types.String `tfsdk:"tsig_key_name"`
 	TSIGAlgorithm types.String `tfsdk:"tsig_algorithm"`
 	TSIGKey       types.String `tfsdk:"tsig_key"`
+	UpdateServer  types.String `tfsdk:"update_server"`
+	UpdateAddress types.String `tfsdk:"update_server_address"`
+	UpdatePort    types.Int64  `tfsdk:"update_port"`
 }
 
 func (r *dnsZoneResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -65,9 +69,12 @@ func (r *dnsZoneResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"id": schema.StringAttribute{Computed: true, Description: "Name of the zone.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"name": schema.StringAttribute{Required: true, Validators: []validator.String{zoneNameValidator{}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				Description: "Name of the zone, lowercase and without a trailing dot (this is how the API stores it). A change replaces the zone."},
-			"tsig_key_name":  schema.StringAttribute{Computed: true, Description: "Name of the TSIG key used to write records of the zone.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"tsig_algorithm": schema.StringAttribute{Computed: true, Description: "Algorithm of the TSIG key, e.g. hmac-sha256.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"tsig_key":       schema.StringAttribute{Computed: true, Sensitive: true, Description: "TSIG key of the zone. With a read-only API token the API does not return it; the state then keeps the known value.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"tsig_key_name":         schema.StringAttribute{Computed: true, Description: "Name of the TSIG key used to write records of the zone.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"tsig_algorithm":        schema.StringAttribute{Computed: true, Description: "Algorithm of the TSIG key, e.g. hmac-sha256.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"tsig_key":              schema.StringAttribute{Computed: true, Sensitive: true, Description: "TSIG key of the zone. With a read-only API token the API does not return it; the state then keeps the known value.", PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"update_server":         schema.StringAttribute{Computed: true, Description: updateServerDescription, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"update_server_address": schema.StringAttribute{Computed: true, Description: updateAddressDescription, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"update_port":           schema.Int64Attribute{Computed: true, Description: updatePortDescription, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
 		},
 	}
 }
@@ -147,6 +154,8 @@ func (r *dnsZoneResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddWarning("TSIG key missing in the response", "The zone was created, but the API response did not contain a TSIG key. It is read on the next refresh.")
 	}
 	plan.ID = types.StringValue(name)
+	u := updateServerValues(ctx, r.clients, &resp.Diagnostics)
+	plan.UpdateServer, plan.UpdateAddress, plan.UpdatePort = u.Server, u.Address, u.Port
 	if k.complete() {
 		plan.TSIGKeyName, plan.TSIGAlgorithm, plan.TSIGKey = types.StringValue(k.Name), types.StringValue(k.Algorithm), types.StringValue(k.Key)
 	} else {
@@ -181,6 +190,10 @@ func (r *dnsZoneResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	st.ID = st.Name
+	// The nameserver may move; a refresh follows it, and keeps what the state knows when the address cannot be read.
+	if u := updateServerValues(ctx, r.clients, &resp.Diagnostics); !u.Server.IsNull() || st.UpdateServer.IsNull() || st.UpdateServer.IsUnknown() {
+		st.UpdateServer, st.UpdateAddress, st.UpdatePort = u.Server, u.Address, u.Port
+	}
 	// A read-only token gets the zone without its key; what the state knows stays.
 	if k := keyOf(zoneOfGet(res)); k.complete() {
 		st.TSIGKeyName = types.StringValue(k.Name)

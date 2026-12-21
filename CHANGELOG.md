@@ -2,6 +2,14 @@
 
 All notable changes to this provider are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- Data source `dhbwcloud_dns_zone`: reads an existing zone, such as the personal zone, with its TSIG key, without managing it (`tofu destroy` leaves it alone). Without write access the key is null and a warning says why.
+- `update_server`, `update_server_address` and `update_port` on the data source and the resource `dhbwcloud_dns_zone`: the nameserver for RFC 2136 updates as the DNS API's `/config.json` states it, so ddclient, nsupdate, acme.sh and certbot-dns-rfc2136 (which accepts only an IP address) can be configured from OpenTofu. If `/config.json` cannot be read, they stay null with a warning.
+- Example that writes the TSIG key file, `ddclient.conf` and certbot's `rfc2136.ini` from the personal zone.
+
 ## [0.1.3] - 2026-12-19
 
 ### Added

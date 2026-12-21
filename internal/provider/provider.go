@@ -28,6 +28,13 @@ type Clients struct {
 	osCfgMu   sync.Mutex
 	osCfgDone bool
 	osCfg     *osmgt.WebserverConfigResponse
+
+	// dnsURL is the base address of the DNS API; dnsServer caches what its /config.json says about the nameserver for RFC 2136 updates, read at most once per provider instance.
+	dnsURL        string
+	dnsServerMu   sync.Mutex
+	dnsServerDone bool
+	dnsServer     updateServer
+	dnsServerErr  error
 }
 
 // httpTimeout bounds every API call, so a hanging API ends the run with an error instead of hanging it until Ctrl-C.
@@ -35,7 +42,7 @@ const httpTimeout = 60 * time.Second
 
 // NewClients builds the API clients of cfg; each authenticates with Authorization: Bearer and gives up on a call after httpTimeout. The message for a missing token names the credentials file that was actually looked at.
 func NewClients(cfg ResolvedConfig) *Clients {
-	c := &Clients{}
+	c := &Clients{dnsURL: cfg.DNSURL}
 	file := cfg.CredentialsFile
 	if file == "" {
 		file = defaultCredentials
@@ -116,7 +123,7 @@ func (p *dhbwCloudProvider) Resources(context.Context) []func() resource.Resourc
 }
 
 func (p *dhbwCloudProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{NewProjectDataSource, NewProjectsDataSource}
+	return []func() datasource.DataSource{NewProjectDataSource, NewProjectsDataSource, NewDNSZoneDataSource}
 }
 
 func (p *dhbwCloudProvider) EphemeralResources(context.Context) []func() ephemeral.EphemeralResource {

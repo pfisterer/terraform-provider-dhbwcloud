@@ -47,6 +47,8 @@ In the DHBW Cloud, VMs get a public IPv6 address on the shared network `DHBWV6`;
 
 Everyone has a personal zone `<name>.users.dhbw.site` (shown in the portal under DNS zones). Which further zones a person may create is decided by a server-side policy; at the DHBW Cloud, sub-zones of the personal zone (for example `lab.<name>.users.dhbw.site`) are allowed, other names are refused by the server.
 
+To use an existing zone such as the personal one without managing it, read it with the data source `dhbwcloud_dns_zone`; `tofu destroy` leaves it alone. Both the data source and the resource give the zone's TSIG key and the nameserver for RFC 2136 updates (`update_server`, `update_server_address`, `update_port`), so a configuration can write the settings of ddclient, certbot or acme.sh, for example with `local_sensitive_file`. certbot-dns-rfc2136 accepts only an IP address as server (`update_server_address`, currently IPv4); on a VM with only IPv6 use acme.sh or ddclient with `update_server`. A name that ddclient keeps current should not also be a `dhbwcloud_dns_record`, or each would undo the other. The TSIG key is in the state (sensitive), so keep the state private.
+
 ## Limitations
 
 - DNS records: the API supports A and AAAA only, with one value per name and type; there is one `dhbwcloud_dns_record` per name and type.

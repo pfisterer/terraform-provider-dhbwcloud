@@ -53,10 +53,13 @@ For a complete setup (project, VM, DNS name) see [examples/full](examples/full).
 | `dhbwcloud_dns_zone` | resource | [docs](docs/resources/dns_zone.md) | [resource.tf](examples/resources/dhbwcloud_dns_zone/resource.tf) |
 | `dhbwcloud_dns_record` | resource | [docs](docs/resources/dns_record.md) | [resource.tf](examples/resources/dhbwcloud_dns_record/resource.tf) |
 | `dhbwcloud_project` | data source | [docs](docs/data-sources/project.md) | [data-source.tf](examples/data-sources/dhbwcloud_project/data-source.tf) |
+| `dhbwcloud_dns_zone` | data source | [docs](docs/data-sources/dns_zone.md) | [data-source.tf](examples/data-sources/dhbwcloud_dns_zone/data-source.tf) |
 | `dhbwcloud_projects` | data source | [docs](docs/data-sources/projects.md) | [data-source.tf](examples/data-sources/dhbwcloud_projects/data-source.tf) |
 | `dhbwcloud_openstack_credentials` | ephemeral resource | [docs](docs/ephemeral-resources/openstack_credentials.md) | [ephemeral-resource.tf](examples/ephemeral-resources/dhbwcloud_openstack_credentials/ephemeral-resource.tf) |
 
 DNS: everyone has a personal zone `<name>.users.dhbw.site` (portal, DNS zones); the server policy decides which further zones may be created (sub-zones of the personal zone are allowed). The API supports A and AAAA records only, one value per name and type.
+
+To use an existing zone such as the personal one without managing it, read it with the data source `dhbwcloud_dns_zone`; `tofu destroy` leaves it alone. Both the data source and the resource give the zone's TSIG key and the nameserver for RFC 2136 updates (`update_server`, `update_server_address`, `update_port`), so a configuration can write the settings of ddclient, certbot or acme.sh, for example with `local_sensitive_file`. certbot-dns-rfc2136 accepts only an IP address as server (`update_server_address`, currently IPv4); on a VM with only IPv6 use acme.sh or ddclient with `update_server`. A name that ddclient keeps current should not also be a `dhbwcloud_dns_record`, or each would undo the other. The TSIG key is in the state (sensitive), so keep the state private.
 
 ## Configuration
 
